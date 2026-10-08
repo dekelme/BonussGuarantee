@@ -1,0 +1,42 @@
+import { useEffect, useState } from 'react';
+export async function api<T>(path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data: unknown = await response.json();
+  if (response.status === 401 && !path.startsWith('/auth/'))
+    window.dispatchEvent(new Event('session-expired'));
+  if (!response.ok)
+    throw new Error(
+      typeof data === 'object' && data && 'error' in data
+        ? String(data.error)
+        : 'לא ניתן להשלים את הפעולה',
+    );
+  return data as T;
+}
+export function useApi<T>(path: string, revision = 0) {
+  const [data, setData] = useState<T>();
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let current = true;
+    setLoading(true);
+    setError('');
+    api<T>(path)
+      .then((v) => {
+        if (current) setData(v);
+      })
+      .catch((e: Error) => {
+        if (current) setError(e.message);
+      })
+      .finally(() => {
+        if (current) setLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [path, revision]);
+  return { data, error, loading };
+}

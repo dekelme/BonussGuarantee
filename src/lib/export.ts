@@ -1,0 +1,167 @@
+import ExcelJS from 'exceljs';
+import { guaranteeTypes, statuses, type Guarantee, type Facility } from '../../shared/domain';
+import { actualUtilization, committedUtilization } from '../../shared/facility-view';
+import { releaseEligibleOn } from '../../shared/release';
+import type { CommissionEntry } from '../../shared/agents';
+export async function exportGuarantees(rows: Guarantee[]) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('ערבויות', {
+    views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }],
+  });
+  sheet.columns = [
+    { header: 'מספר ערבות', key: 'number', width: 20 },
+    { header: 'חברה', key: 'company', width: 30 },
+    { header: 'מוטב', key: 'beneficiary', width: 30 },
+    { header: 'סוג', key: 'type', width: 18 },
+    { header: 'סטטוס', key: 'status', width: 22 },
+    { header: 'קרן בש״ח', key: 'principal', width: 20 },
+    { header: 'סכום משוערך בש״ח', key: 'indexed', width: 22 },
+    { header: 'תוקף עד', key: 'end', width: 18 },
+    { header: 'שחרור צפוי', key: 'release', width: 18 },
+    { header: 'מסגרת', key: 'facility', width: 30 },
+    { header: 'חברה ערבה', key: 'guarantorName', width: 30 },
+    { header: 'ח.פ. ערבה', key: 'guarantorRegistration', width: 18 },
+    { header: 'קבוצה בעסקה', key: 'groupSnapshot', width: 25 },
+    { header: 'מועד התראה', key: 'alertOn', width: 18 },
+    { header: 'שחרור אפשרי החל מ־', key: 'eligibleOn', width: 22 },
+  ];
+  rows.forEach((g) =>
+    sheet.addRow({
+      number: g.number ?? 'בקשה',
+      company: g.companyName,
+      beneficiary: g.beneficiaryName,
+      type: guaranteeTypes[g.type],
+      status: statuses[g.status],
+      principal: g.principalMinor / 100,
+      indexed: g.indexedMinor / 100,
+      end: g.endsOn,
+      release: g.releaseOn,
+      facility: g.facilityName,
+      guarantorName: g.guarantorName ?? '',
+      guarantorRegistration: g.guarantorRegistration ?? '',
+      groupSnapshot: g.groupSnapshot ?? '',
+      alertOn: g.alertOn ?? '',
+      eligibleOn: releaseEligibleOn(g),
+    }),
+  );
+  await downloadWorkbook(workbook, sheet, 'guarantees', ['principal', 'indexed']);
+}
+
+export async function exportCommissions(rows: CommissionEntry[]) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('התחשבנות סוכנים', {
+    views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }],
+  });
+  sheet.columns = [
+    { header: 'סוכן', key: 'agentName', width: 28 },
+    { header: 'חברה', key: 'companyName', width: 28 },
+    { header: 'מספר ערבות', key: 'number', width: 20 },
+    { header: 'מזהה עסקה', key: 'requestId', width: 38 },
+    { header: 'תאריך הנפקה', key: 'issuedOn', width: 18 },
+    { header: 'קרן ערבות ₪', key: 'principal', width: 22 },
+    { header: 'סוג תנועה', key: 'kindLabel', width: 18 },
+    { header: 'תאריך גבייה / החזר', key: 'collectedOn', width: 22 },
+    { header: 'אסמכתה', key: 'reference', width: 28 },
+    { header: 'עמלת ערבות שנגבתה לפני מע״מ ₪', key: 'base', width: 32 },
+    { header: 'שיעור עמלת סוכן', key: 'rate', width: 20 },
+    { header: 'עמלת סוכן לפני מע״מ ₪', key: 'commission', width: 26 },
+    { header: 'שיעור מע״מ', key: 'vatRate', width: 18 },
+    { header: 'מע״מ על עמלה ₪', key: 'vat', width: 22 },
+    { header: 'עמלה כולל מע״מ ₪', key: 'total', width: 24 },
+    { header: 'מועד צפוי להתחשבנות', key: 'dueOn', width: 24 },
+    { header: 'תאריך תשלום / קיזוז', key: 'paidAt', width: 22 },
+    { header: 'אסמכתת תשלום / קיזוז', key: 'paymentReference', width: 28 },
+    { header: 'סיבת התנועה', key: 'reason', width: 40 },
+    { header: 'מזהה תנועה', key: 'id', width: 38 },
+    { header: 'מזהה גבייה מקורית להחזר', key: 'originalEntryId', width: 38 },
+  ];
+  rows.forEach((e) =>
+    sheet.addRow({
+      ...e,
+      issuedOn: e.issuedAt?.slice(0, 10) ?? '',
+      principal: e.principalMinor / 100,
+      kindLabel: e.kind === 'refund' ? 'החזר / התאמה' : 'גבייה',
+      base: e.baseMinor / 100,
+      rate: e.rateBps / 10000,
+      commission: e.commissionMinor / 100,
+      vatRate: e.vatBps / 10000,
+      vat: e.vatMinor / 100,
+      total: e.totalMinor / 100,
+    }),
+  );
+  sheet.getColumn('rate').numFmt = '0.00%';
+  sheet.getColumn('vatRate').numFmt = '0.00%';
+  await downloadWorkbook(workbook, sheet, 'commissions', [
+    'principal',
+    'base',
+    'commission',
+    'vat',
+    'total',
+  ]);
+}
+
+export async function exportFacilities(rows: Facility[]) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('ניצולי מסגרות', {
+    views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }],
+  });
+  sheet.columns = [
+    { header: 'מסגרת', key: 'name', width: 30 },
+    { header: 'חברה', key: 'companyName', width: 30 },
+    { header: 'קבוצה', key: 'companyGroup', width: 25 },
+    { header: 'מאושר ₪', key: 'approved', width: 22 },
+    { header: 'קרן בניצול ₪', key: 'active', width: 22 },
+    { header: 'בתהליך ₪', key: 'reserved', width: 22 },
+    { header: 'קפסיטי פנוי ₪', key: 'available', width: 22 },
+    { header: 'ניצול בפועל', key: 'actualRatio', width: 20 },
+    { header: 'ניצול מחויב', key: 'committedRatio', width: 20 },
+    { header: 'חשיפה משוערכת ₪', key: 'exposure', width: 24 },
+    { header: 'תוקף', key: 'expiresOn', width: 18 },
+  ];
+  rows.forEach((f) =>
+    sheet.addRow({
+      ...f,
+      approved: f.limitMinor / 100,
+      active: f.activeMinor / 100,
+      reserved: f.reservedMinor / 100,
+      available: f.availableMinor / 100,
+      exposure: f.exposureMinor / 100,
+      actualRatio: actualUtilization(f),
+      committedRatio: committedUtilization(f),
+    }),
+  );
+  sheet.getColumn('actualRatio').numFmt = '0.00%';
+  sheet.getColumn('committedRatio').numFmt = '0.00%';
+  await downloadWorkbook(workbook, sheet, 'facilities', [
+    'approved',
+    'active',
+    'reserved',
+    'available',
+    'exposure',
+  ]);
+}
+
+async function downloadWorkbook(
+  workbook: ExcelJS.Workbook,
+  sheet: ExcelJS.Worksheet,
+  name: string,
+  moneyColumns: string[],
+) {
+  sheet.getRow(1).font = { bold: true, color: { argb: 'FF173A4A' } };
+  sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDFF4F8' } };
+  sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: sheet.columnCount } };
+  moneyColumns.forEach((column) => {
+    sheet.getColumn(column).numFmt = '#,##0.00';
+  });
+  const buffer = await workbook.xlsx.writeBuffer();
+  const url = URL.createObjectURL(
+    new Blob([new Uint8Array(buffer)], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }),
+  );
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `bonus-${name}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

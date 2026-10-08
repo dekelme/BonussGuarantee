@@ -1,0 +1,71 @@
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { HTTPException } from 'hono/http-exception';
+import type { User } from '../shared/domain';
+import { tokenHash } from './password';
+export interface Account extends User {
+  active: number;
+  passwordHash: string | null;
+  passwordChangedAt: string | null;
+  mustChangePassword: number;
+  failedAttempts: number;
+  lockedAt: string | null;
+  lastSeenAt: string;
+  version: number;
+}
+export const publicUser = (u: Account) => ({
+  id: u.id,
+  name: u.name,
+  email: u.email,
+  role: u.role,
+});
+export const cookieToken = (request: Request) =>
+  request.headers
+    .get('cookie')
+    ?.split(';')
+    .map((x) => x.trim())
+    .find((x) => x.startsWith('bonus_session='))
+    ?.slice(14) ?? '';
+export const passwordExpired = (u: Account) =>
+  !!u.mustChangePassword ||
+  !u.passwordChangedAt ||
+  Date.parse(u.passwordChangedAt) < Date.now() - 180 * 86400000;
+export async function checkPerimeter(request: Request, env: Env) {
+  if (env.ENVIRONMENT !== 'production') return;
+  if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD)
+    throw new HTTPException(503, {
+      message: 'נדרשת הגדרת Cloudflare Access עם אימות רב־שלבי לסביבת הייצור',
+    });
+  try {
+    const issuer = `https://${env.ACCESS_TEAM_DOMAIN}`;
+    const { payload } = await jwtVerify(
+      request.headers.get('Cf-Access-Jwt-Assertion') ?? '',
+      createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`)),
+      { issuer, audience: env.ACCESS_AUD, algorithms: ['RS256'] },
+    );
+    if (typeof payload.email !== 'string' || !payload.email.trim())
+      throw new Error('Missing identity');
+    return payload.email.trim().toLowerCase();
+  } catch {
+    throw new HTTPException(401, { message: 'נדרשת הזדהות ארגונית' });
+  }
+}
+export async function authenticate(request: Request, env: Env): Promise<Account> {
+  const now = Date.now(),
+    hash = tokenHash(cookieToken(request));
+  const user = await env.DB.prepare(
+    `SELECT u.* FROM users u JOIN sessions s ON s.userId=u.id
+    WHERE s.tokenHash=? AND s.expiresAt>? AND s.lastSeenAt>? AND u.active=1 AND u.lockedAt IS NULL`,
+  )
+    .bind(hash, now, now - 15 * 60000)
+    .first<Account>();
+  if (!user || Date.parse(user.lastSeenAt) < now - 90 * 86400000)
+    throw new HTTPException(401, { message: 'יש להתחבר למערכת מחדש' });
+  await env.DB.batch([
+    env.DB.prepare('UPDATE sessions SET lastSeenAt=? WHERE tokenHash=?').bind(now, hash),
+    env.DB.prepare('UPDATE users SET lastSeenAt=? WHERE id=?').bind(
+      new Date(now).toISOString(),
+      user.id,
+    ),
+  ]);
+  return user;
+}

@@ -1,0 +1,157 @@
+import {
+  today,
+  type Facility,
+  type Guarantee,
+  type AuditEvent,
+  type DocumentLink,
+} from '../shared/domain';
+type FacilityRow = Omit<Facility, 'allowedTypes' | 'companyIds' | 'pricingRules' | 'committee'> & {
+  committee: string | null;
+  pricingRules?: string;
+  allowedTypes: string;
+  companyIds: string;
+};
+type GuaranteeRow = Omit<Guarantee, 'pricing'> & {
+  pricing: string;
+  createdBy: string;
+  approvedBy: string | null;
+  paymentReference: string;
+};
+export const guaranteeSelect = `SELECT r.*, g.number, g.issuedAt, c.name companyName, f.name facilityName, b.name beneficiaryName FROM requests r JOIN companies c ON c.id=r.companyId JOIN facilities f ON f.id=r.facilityId JOIN beneficiaries b ON b.id=r.beneficiaryId LEFT JOIN guarantees g ON g.requestId=r.id`;
+export const mapGuarantee = (r: GuaranteeRow) => ({
+  ...r,
+  pricing: JSON.parse(r.pricing) as Guarantee['pricing'],
+});
+export async function getGuarantee(db: D1Database, id: string) {
+  const row = await db
+    .prepare(guaranteeSelect + ' WHERE r.id=?')
+    .bind(id)
+    .first<GuaranteeRow>();
+  return row ? mapGuarantee(row) : null;
+}
+export async function getFacilities(
+  db: D1Database,
+  id?: string,
+  listing?: {
+    where: string;
+    bindings: (string | number)[];
+    order: string;
+    limit: number;
+    offset: number;
+  },
+) {
+  const rows = await db
+    .prepare(
+      `SELECT f.*, c.name companyName, c.groupName companyGroup, f.limitMinor-f.activeMinor-f.reservedMinor availableMinor,(SELECT json_group_array(companyId) FROM facility_companies WHERE facilityId=f.id) companyIds,
+      (SELECT json_object('id',a.id,'approvedOn',a.approvedOn,'expiresOn',a.expiresOn,'limitMinor',a.limitMinor,'restrictions',a.restrictions) FROM facility_approvals a WHERE a.facilityId=f.id AND a.approvedOn<=? ORDER BY a.approvedOn DESC,a.createdAt DESC,a.rowid DESC LIMIT 1) committee
+      FROM facility_balances f JOIN companies c ON c.id=f.companyId ${listing ? listing.where : id ? 'WHERE f.id=?' : ''} ORDER BY ${listing?.order ?? 'f.name'} ${listing ? 'LIMIT ? OFFSET ?' : ''}`,
+    )
+    .bind(
+      today(),
+      ...(listing ? [...listing.bindings, listing.limit, listing.offset] : id ? [id] : []),
+    )
+    .all<FacilityRow>();
+  return rows.results.map((r) => ({
+    ...r,
+    committee: r.committee ? (JSON.parse(r.committee) as Facility['committee']) : null,
+    pricingRules: JSON.parse(r.pricingRules ?? '[]') as Facility['pricingRules'],
+    allowedTypes: JSON.parse(r.allowedTypes) as Facility['allowedTypes'],
+    companyIds: JSON.parse(r.companyIds) as string[],
+  }));
+}
+export async function getFacility(db: D1Database, id: string) {
+  return (await getFacilities(db, id))[0] ?? null;
+}
+
+export async function getDocuments(
+  db: D1Database,
+  entityType: 'facility' | 'guarantee',
+  id: string,
+) {
+  return (
+    await db
+      .prepare(
+        'SELECT d.*,d.actor actorId,u.name actor FROM documents d JOIN users u ON u.id=d.actor WHERE d.entityType=? AND d.entityId=? ORDER BY d.createdAt DESC,d.id',
+      )
+      .bind(entityType, id)
+      .all<DocumentLink>()
+  ).results;
+}
+
+/** Guard the whole batch, including audit/child records, rather than only its first UPDATE. */
+export function guardedStatements(
+  db: D1Database,
+  condition: string,
+  bindings: (string | number | null)[],
+  statements: D1PreparedStatement[],
+) {
+  const id = crypto.randomUUID();
+  return [
+    db
+      .prepare(`INSERT INTO transaction_guards(id,valid) VALUES(?,EXISTS(${condition}))`)
+      .bind(id, ...bindings),
+    ...statements,
+    db.prepare('DELETE FROM transaction_guards WHERE id=?').bind(id),
+  ];
+}
+
+// Table/column names can only come from this internal allowlist, never request parameters.
+export function versionedStatements(
+  db: D1Database,
+  table:
+    | 'requests'
+    | 'facilities'
+    | 'companies'
+    | 'beneficiaries'
+    | 'fronters'
+    | 'users'
+    | 'system_settings'
+    | 'agents'
+    | 'agent_referrals',
+  id: string,
+  version: number,
+  statements: D1PreparedStatement[],
+) {
+  return guardedStatements(
+    db,
+    `SELECT 1 FROM ${table} WHERE ${table === 'system_settings' ? 'key' : 'id'}=? AND version=?`,
+    [id, version],
+    statements,
+  );
+}
+export const eventStatement = (
+  db: D1Database,
+  e: {
+    entityType: string;
+    entityId: string;
+    actor: string;
+    action: string;
+    before?: unknown;
+    after?: unknown;
+    reason: string;
+  },
+) =>
+  db
+    .prepare(
+      'INSERT INTO events(id,entityType,entityId,actor,action,beforeJson,afterJson,reason) VALUES(?,?,?,?,?,?,?,?)',
+    )
+    .bind(
+      crypto.randomUUID(),
+      e.entityType,
+      e.entityId,
+      e.actor,
+      e.action,
+      e.before ? JSON.stringify(e.before) : null,
+      e.after ? JSON.stringify(e.after) : null,
+      e.reason,
+    );
+export async function getEvents(db: D1Database, id?: string) {
+  return (
+    await db
+      .prepare(
+        `SELECT e.*,u.name actor FROM events e JOIN users u ON u.id=e.actor ${id ? 'WHERE e.entityId=?' : ''} ORDER BY e.createdAt DESC LIMIT 200`,
+      )
+      .bind(...(id ? [id] : []))
+      .all<AuditEvent>()
+  ).results;
+}

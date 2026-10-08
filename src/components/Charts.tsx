@@ -1,0 +1,128 @@
+import { useQueryState } from '../lib/query-state';
+import { useId } from 'react';
+import { guaranteeTypes, type Portfolio } from '../../shared/domain';
+import { money } from '../lib/format';
+export function RunoffChart({ data }: { data: Portfolio['runoff'] }) {
+  const gradientId = useId();
+  const [mode, setMode] = useQueryState<'principal' | 'exposure'>('chart.mode', 'principal', [
+    'principal',
+    'exposure',
+  ]);
+  const max = Math.max(...data.map((x) => x[mode]), 1);
+  const coords = data.map((d, i) => `${50 + i * 68},${125 - (d[mode] / max) * 95}`);
+  const path = coords.join(' ');
+  return (
+    <>
+      <div className="chart-legend">
+        <span>
+          <i className="legend-dot" /> חשיפה צפויה ללא הנפקות והארכות
+        </span>
+        <div className="segmented">
+          <button
+            className={mode === 'principal' ? 'selected' : ''}
+            onClick={() => setMode('principal')}
+          >
+            קרן
+          </button>
+          <button
+            className={mode === 'exposure' ? 'selected' : ''}
+            onClick={() => setMode('exposure')}
+          >
+            משוערך
+          </button>
+        </div>
+      </div>
+      <svg
+        viewBox="0 0 580 166"
+        className="runoff-chart"
+        role="img"
+        aria-label="תחזית חשיפה לשמונה רבעונים"
+      >
+        <defs>
+          <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stopColor="#69c6d4" stopOpacity=".24" />
+            <stop offset="100%" stopColor="#69c6d4" stopOpacity=".01" />
+          </linearGradient>
+        </defs>
+        {[30, 62, 94, 126].map((y) => (
+          <line key={y} x1="40" y1={y} x2="540" y2={y} stroke="#e9eef0" strokeDasharray="3 5" />
+        ))}
+        <polygon points={`50,126 ${path} 526,126`} fill={`url(#${gradientId})`} />
+        <polyline
+          points={path}
+          fill="none"
+          stroke="#49afc2"
+          strokeWidth="2.5"
+          strokeLinejoin="round"
+        />
+        {data.map((d, i) => (
+          <g key={d.label}>
+            <circle
+              cx={50 + i * 68}
+              cy={125 - (d[mode] / max) * 95}
+              r="4"
+              fill="white"
+              stroke="#49afc2"
+              strokeWidth="2"
+            >
+              <title>
+                {d.label}: {money(d[mode])}
+              </title>
+            </circle>
+            <text x={50 + i * 68} y="151" textAnchor="middle" fill="#7e8c99" fontSize="10">
+              {d.label}
+            </text>
+          </g>
+        ))}
+        <text x="40" y="16" fill="#7e8c99" fontSize="11">
+          {money(max, true)}
+        </text>
+      </svg>
+    </>
+  );
+}
+export function TypeChart({ data, total }: { data: Portfolio['byType']; total: number }) {
+  const colors = ['#77c6d4', '#efb4c6', '#efdc91', '#a5b7e4', '#b4d1b9', '#bdafd7'];
+  let offset = 0;
+  return (
+    <div className="type-chart">
+      <div className="donut">
+        <svg viewBox="0 0 140 140" role="img" aria-label="פילוח ערבויות לפי סוג">
+          <circle cx="70" cy="70" r="52" fill="none" stroke="#f0f4f5" strokeWidth="18" />
+          {data.map((d, i) => {
+            const length = total ? (d.amount / total) * 326.72 : 0;
+            const el = (
+              <circle
+                key={d.type}
+                cx="70"
+                cy="70"
+                r="52"
+                fill="none"
+                stroke={colors[i % colors.length]}
+                strokeWidth="18"
+                strokeDasharray={`${Math.max(0, length - 4)} ${326.72 - Math.max(0, length - 4)}`}
+                strokeDashoffset={-offset}
+                transform="rotate(-90 70 70)"
+              />
+            );
+            offset += length;
+            return el;
+          })}
+        </svg>
+        <div>
+          <strong>{money(total, true)}</strong>
+          <small>סך הקרן בניצול</small>
+        </div>
+      </div>
+      <div className="type-legend">
+        {data.map((d, i) => (
+          <div key={d.type}>
+            <i style={{ background: colors[i % colors.length] }} />
+            <span>{guaranteeTypes[d.type]}</span>
+            <b>{total ? Math.round((d.amount / total) * 100) : 0}%</b>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

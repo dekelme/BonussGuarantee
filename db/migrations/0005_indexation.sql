@@ -1,0 +1,12 @@
+INSERT INTO users(id,email,name,role,active) VALUES('system-index','system-index@internal.invalid','סנכרון מדדים','manager',0);
+CREATE TABLE index_series(code TEXT PRIMARY KEY,name TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1);
+INSERT INTO index_series(code,name) VALUES('120010','מדד המחירים לצרכן - כללי'),('240010','מדד מחירי תשומה בסלילה וגישור - כללי'),('200010','מדד מחירי תשומה בבנייה למגורים - כללי');
+CREATE TABLE index_values(id TEXT PRIMARY KEY,seriesCode TEXT NOT NULL REFERENCES index_series(code),period TEXT NOT NULL,base TEXT NOT NULL,value REAL NOT NULL CHECK(value>0),fetchedAt TEXT NOT NULL,sourceUrl TEXT NOT NULL, UNIQUE(seriesCode,period,base,value));
+CREATE INDEX index_values_period ON index_values(seriesCode,period DESC);
+CREATE TABLE index_components(id TEXT PRIMARY KEY,requestId TEXT NOT NULL REFERENCES requests(id),weightBps INTEGER NOT NULL CHECK(weightBps BETWEEN 1 AND 10000),baseValueId TEXT REFERENCES index_values(id));
+CREATE TABLE index_calculations(id TEXT PRIMARY KEY,requestId TEXT NOT NULL REFERENCES requests(id),principalMinor INTEGER NOT NULL,indexedMinor INTEGER NOT NULL,componentsJson TEXT NOT NULL,actor TEXT NOT NULL REFERENCES users(id),createdAt TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+CREATE TABLE sync_runs(id TEXT PRIMARY KEY,seriesCode TEXT NOT NULL REFERENCES index_series(code),status TEXT NOT NULL,error TEXT NOT NULL DEFAULT '',createdAt TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+CREATE TRIGGER index_values_immutable BEFORE UPDATE ON index_values BEGIN SELECT RAISE(ABORT,'IMMUTABLE_AUDIT'); END;
+CREATE TRIGGER index_values_retention BEFORE DELETE ON index_values BEGIN SELECT RAISE(ABORT,'BUSINESS_RECORD_RETENTION'); END;
+CREATE TRIGGER index_calculations_immutable BEFORE UPDATE ON index_calculations BEGIN SELECT RAISE(ABORT,'IMMUTABLE_AUDIT'); END;
+CREATE TRIGGER index_calculations_retention BEFORE DELETE ON index_calculations BEGIN SELECT RAISE(ABORT,'BUSINESS_RECORD_RETENTION'); END;

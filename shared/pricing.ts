@@ -1,0 +1,47 @@
+import { z } from 'zod';
+export const pricingRuleSchema = z
+  .object({
+    id: z.string().min(1).max(100),
+    name: z.string().min(1).max(200),
+    priority: z.number().int().min(0).max(1000),
+    mode: z.enum(['replace', 'add']),
+    type: z.string().max(30),
+    minDays: z.number().int().min(1),
+    maxDays: z.number().int().max(3650),
+    minUtilizationBps: z.number().int().min(0),
+    maxUtilizationBps: z.number().int().max(10000),
+    annualRateBps: z.number().int().min(0).max(10000),
+  })
+  .refine((x) => x.minDays <= x.maxDays && x.minUtilizationBps <= x.maxUtilizationBps, {
+    message: 'טווח כלל התמחור אינו תקין',
+  });
+export type PricingRule = z.infer<typeof pricingRuleSchema>;
+export function selectPricingRules(
+  rules: PricingRule[],
+  baseRate: number,
+  type: string,
+  days: number,
+  utilizationBps: number,
+) {
+  const matched = rules
+    .filter(
+      (r) =>
+        (!r.type || r.type === type) &&
+        days >= r.minDays &&
+        days <= r.maxDays &&
+        utilizationBps >= r.minUtilizationBps &&
+        utilizationBps <= r.maxUtilizationBps,
+    )
+    .sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id));
+  const replacement = matched.find((r) => r.mode === 'replace');
+  const applied = [
+    ...(replacement ? [replacement] : []),
+    ...matched.filter((r) => r.mode === 'add'),
+  ];
+  return {
+    rate:
+      (replacement?.annualRateBps ?? baseRate) +
+      applied.filter((r) => r.mode === 'add').reduce((s, r) => s + r.annualRateBps, 0),
+    applied,
+  };
+}

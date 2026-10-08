@@ -1,0 +1,366 @@
+import { Hono } from 'hono';
+import {
+  actionLabels,
+  changeSchema,
+  nextStatus,
+  price,
+  requestSchema,
+  today,
+  validateFacility,
+  type Facility,
+} from '../shared/domain';
+import { deny, requirePermission, pageNumber, type AppContext } from './http';
+import {
+  eventStatement,
+  getEvents,
+  getFacility,
+  getDocuments,
+  guardedStatements,
+  versionedStatements,
+  getGuarantee,
+  guaranteeSelect,
+  mapGuarantee,
+} from './db';
+import { guaranteeFilters } from './search';
+import { calculateValuation, calculationStatement } from './indexation';
+import { isReleaseAction, releaseEligibleOn } from '../shared/release';
+import { getIssuanceReadiness } from './issuance';
+export const guarantees = new Hono<AppContext>();
+guarantees.get('/guarantees', async (c) => {
+  const q = c.req.query();
+  const page = pageNumber(q.page);
+  const size = 12;
+  const { where, bindings } = guaranteeFilters(q);
+  const count = await c.env.DB.prepare(`SELECT COUNT(*) total FROM (${guaranteeSelect + where})`)
+    .bind(...bindings)
+    .first<{ total: number }>();
+  const rows = await c.env.DB.prepare(
+    guaranteeSelect + where + ' ORDER BY r.createdAt DESC,r.id LIMIT ? OFFSET ?',
+  )
+    .bind(...bindings, size, (page - 1) * size)
+    .all<Parameters<typeof mapGuarantee>[0]>();
+  return c.json({
+    items: rows.results.map(mapGuarantee),
+    total: count?.total ?? 0,
+    page,
+    pageSize: size,
+  });
+});
+guarantees.get('/guarantees/counts', async (c) => {
+  const rows = await c.env.DB.prepare(
+    'SELECT status,COUNT(*) count FROM requests GROUP BY status',
+  ).all<{ status: string; count: number }>();
+  return c.json(Object.fromEntries(rows.results.map((r) => [r.status, r.count])));
+});
+guarantees.get('/guarantees/:id', async (c) => {
+  const g = await getGuarantee(c.env.DB, c.req.param('id'));
+  if (!g) deny('הערבות לא נמצאה', 404);
+  return c.json({
+    guarantee: g,
+    events: await getEvents(c.env.DB, c.req.param('id')),
+    documents: await getDocuments(c.env.DB, 'guarantee', c.req.param('id')),
+  });
+});
+guarantees.post('/guarantees', async (c) => {
+  const user = c.get('user');
+  requirePermission(user, 'write');
+  const input = requestSchema.parse(await c.req.json());
+  if (input.endsOn < today()) deny('תאריך סיום התוקף אינו יכול להיות בעבר', 422);
+  const party = await c.env.DB.prepare(
+    'SELECT c.groupName,c.version FROM companies c JOIN beneficiaries b ON b.id=? WHERE c.id=? AND c.active=1 AND b.active=1',
+  )
+    .bind(input.beneficiaryId, input.companyId)
+    .first<{ groupName: string; version: number }>();
+  if (!party) deny('החברה או המוטב אינם פעילים', 422);
+  if (input.groupOverride) {
+    requirePermission(user, 'sensitive');
+    if (!input.groupOverrideReason) deny('נדרש נימוק לשינוי השיוך הקבוצתי בעסקה', 422);
+  }
+  const groupSnapshot = input.groupOverride ?? party.groupName;
+  const guarantor = input.guarantorId
+    ? await c.env.DB.prepare(
+        'SELECT name,registration,version FROM companies WHERE id=? AND active=1',
+      )
+        .bind(input.guarantorId)
+        .first<{ name: string; registration: string; version: number }>()
+    : null;
+  if (input.guarantorId && !guarantor) deny('החברה הערבה אינה פעילה או לא נמצאה', 422);
+  if (
+    input.fronterId &&
+    !(await c.env.DB.prepare('SELECT 1 FROM fronters WHERE id=? AND active=1')
+      .bind(input.fronterId)
+      .first())
+  )
+    deny('הפרונטר אינו פעיל או לא נמצא', 422);
+  const f = await getFacility(c.env.DB, input.facilityId);
+  if (!f) deny('מסגרת לא נמצאה', 404);
+  const failures = validateFacility(input, f!).filter((v) => !v.pass);
+  if (failures.length) deny(failures.map((v) => v.label).join(' · '), 422);
+  const id = crypto.randomUUID();
+  const pricing = price(input.principalMinor, input.startsOn, input.endsOn, f!, input.type);
+  await c.env.DB.batch(
+    guardedStatements(
+      c.env.DB,
+      `SELECT 1 FROM facility_balances WHERE id=? AND version=? AND activeMinor=? AND reservedMinor=?
+       AND EXISTS(SELECT 1 FROM companies WHERE id=? AND version=? AND active=1)
+       AND EXISTS(SELECT 1 FROM beneficiaries WHERE id=? AND active=1)
+       AND (? IS NULL OR EXISTS(SELECT 1 FROM companies WHERE id=? AND version=? AND active=1))
+       AND (? IS NULL OR EXISTS(SELECT 1 FROM fronters WHERE id=? AND active=1))`,
+      [
+        f.id,
+        f.version,
+        f.activeMinor,
+        f.reservedMinor,
+        input.companyId,
+        party.version,
+        input.beneficiaryId,
+        input.guarantorId ?? null,
+        input.guarantorId ?? null,
+        guarantor?.version ?? null,
+        input.fronterId,
+        input.fronterId,
+      ],
+      [
+        c.env.DB.prepare(
+          `INSERT INTO requests(id,facilityId,companyId,beneficiaryId,fronterId,type,principalMinor,indexedMinor,startsOn,endsOn,releaseOn,claimDays,contractNumber,folderUrl,crmReference,notes,pricing,createdBy,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'approval')`,
+        ).bind(
+          id,
+          input.facilityId,
+          input.companyId,
+          input.beneficiaryId,
+          input.fronterId,
+          input.type,
+          input.principalMinor,
+          input.principalMinor,
+          input.startsOn,
+          input.endsOn,
+          input.releaseOn,
+          input.claimDays,
+          input.contractNumber,
+          input.folderUrl,
+          input.crmReference,
+          input.notes,
+          JSON.stringify(pricing),
+          user.id,
+        ),
+        eventStatement(c.env.DB, {
+          entityType: 'guarantee',
+          entityId: id,
+          actor: user.id,
+          action: 'יצירת בקשה',
+          after: {
+            ...input,
+            guarantorName: guarantor?.name ?? null,
+            guarantorRegistration: guarantor?.registration ?? null,
+            groupSnapshot,
+            pricing,
+            underwriting: {
+              facilityVersion: f.version,
+              checks: validateFacility(input, f),
+              committee: f.committee,
+            },
+          },
+          reason: 'פתיחת בקשת ערבות',
+        }),
+        c.env.DB.prepare(
+          'UPDATE requests SET guarantorId=?,guarantorName=?,guarantorRegistration=?,groupSnapshot=?,alertOn=? WHERE id=?',
+        ).bind(
+          input.guarantorId ?? null,
+          guarantor?.name ?? null,
+          guarantor?.registration ?? null,
+          groupSnapshot,
+          input.alertOn ?? null,
+          id,
+        ),
+      ],
+    ),
+  );
+  return c.json({ id }, 201);
+});
+guarantees.post('/guarantees/:id/actions', async (c) => {
+  const user = c.get('user');
+  const input = changeSchema.parse(await c.req.json());
+  const id = c.req.param('id');
+  const current = await getGuarantee(c.env.DB, id);
+  if (!current) deny('הערבות לא נמצאה', 404);
+  const g = current!;
+  if (g.version !== input.version) deny('הרשומה השתנתה. יש לרענן ולנסות שוב.', 409);
+  let status;
+  try {
+    status = nextStatus(g.status, input.action, user.role);
+  } catch (e) {
+    deny((e as Error).message, 403);
+  }
+  if (input.action === 'approve' && g.createdBy === user.id)
+    deny('אישור הבקשה נדרש ממשתמש אחר מיוצר הבקשה', 403);
+  if (input.action === 'issue') {
+    const readiness = await getIssuanceReadiness(c.env.DB, id);
+    if (!readiness?.wordingApproved || !readiness.evidenceId)
+      deny('יש להשלים אישור נוסח וקישור למסמך החתום בלשונית נוסח והנפקה', 422);
+  }
+  if (
+    ['payment', 'return', 'claim', 'settleClaim'].includes(input.action) &&
+    !input.reference.trim()
+  )
+    deny('נדרשת אסמכתה לפעולה', 422);
+  const businessDate = today();
+  if (isReleaseAction(input.action) && businessDate < releaseEligibleOn(g))
+    deny(
+      `ניתן לשחרר מסגרת רק מתאריך ${releaseEligibleOn(g)}, לאחר תום ימי החילוט ובכפוף לתאריך השחרור הצפוי`,
+      422,
+    );
+  if (input.action === 'expire' && g.endsOn >= today())
+    deny('ניתן לסמן פקיעה רק לאחר תאריך הסיום', 422);
+  if (input.action === 'external' && !input.externalNumber?.trim())
+    deny('יש להזין מספר אצל הפרונטר', 422);
+  const amended = {
+    ...g,
+    principalMinor:
+      input.action === 'amend' ? (input.principalMinor ?? g.principalMinor) : g.principalMinor,
+    endsOn: input.action === 'amend' ? (input.endsOn ?? g.endsOn) : g.endsOn,
+    releaseOn: input.action === 'amend' ? (input.releaseOn ?? g.releaseOn) : g.releaseOn,
+  };
+  let checkedFacility: Facility | undefined;
+  let committeeReviewReference = g.committeeReviewReference ?? '';
+  let committeeApprovalId = g.committeeApprovalId ?? null;
+  let checks: ReturnType<typeof validateFacility> | undefined;
+  if (['submit', 'approve', 'issue', 'amend', 'reviewCommittee'].includes(input.action)) {
+    const f = await getFacility(c.env.DB, g.facilityId);
+    if (!f) deny('מסגרת לא נמצאה', 404);
+    const parsed = requestSchema.parse(amended);
+    checks = validateFacility(parsed, f, g.status === 'draft' ? 0 : g.principalMinor);
+    const failures = checks.filter((v) => !v.pass);
+    if (failures.length) deny(failures.map((v) => v.label).join(' · '), 422);
+    const committee = f.committeeRequired ? f.committee : null;
+    if (committeeApprovalId !== committee?.id) committeeReviewReference = '';
+    committeeApprovalId = committee?.id ?? null;
+    if (input.action === 'reviewCommittee' && !committee)
+      deny('אין אישור ועדה נדרש לבדיקה במסגרת זו', 422);
+    if (committee?.restrictions.trim()) {
+      if (['approve', 'amend', 'reviewCommittee'].includes(input.action)) {
+        requirePermission(user, 'sensitive');
+        if (!input.reference.trim())
+          deny('נדרשת אסמכתה לבדיקת עמידה במגבלות הוועדה בידי מנהל עסקי', 422);
+        committeeReviewReference = input.reference.trim();
+      } else if (input.action === 'issue' && !committeeReviewReference) {
+        deny('לפני הנפקה נדרש אישור מנהל עסקי לעמידה במגבלות אישור הוועדה הנוכחי', 422);
+      }
+    }
+    checkedFacility = f;
+  }
+  // Expiry does not imply release; claimed guarantees retain capacity until a reviewed release.
+  const releasedAt = ['return', 'settleClaim', 'cancel'].includes(input.action)
+    ? new Date().toISOString()
+    : g.releasedAt;
+  const externalNumber = input.action === 'external' ? input.externalNumber! : g.externalNumber;
+  const valuation =
+    amended.principalMinor !== g.principalMinor
+      ? await calculateValuation(c.env.DB, id, amended.principalMinor)
+      : undefined;
+  const after = {
+    ...amended,
+    status,
+    releasedAt,
+    externalNumber,
+    indexedMinor: valuation?.indexedMinor ?? g.indexedMinor,
+    approvedBy: input.action === 'approve' ? user.id : g.approvedBy,
+    paymentReference: input.action === 'payment' ? input.reference : g.paymentReference,
+    version: g.version + 1,
+    committeeApprovalId,
+    committeeReviewReference,
+    ...(checks
+      ? {
+          underwriting: {
+            facilityVersion: checkedFacility!.version,
+            checks,
+            committee: checkedFacility!.committee,
+          },
+        }
+      : {}),
+  };
+  const statements = versionedStatements(c.env.DB, 'requests', id, input.version, [
+    ...(isReleaseAction(input.action)
+      ? [
+          c.env.DB.prepare(
+            'INSERT INTO release_authorizations(id,requestId,requestVersion,actor,businessDate,releasedAt,reference,reason,action) VALUES(?,?,?,?,?,?,?,?,?)',
+          ).bind(
+            crypto.randomUUID(),
+            id,
+            g.version,
+            user.id,
+            businessDate,
+            releasedAt,
+            input.reference.trim(),
+            input.reason,
+            input.action,
+          ),
+        ]
+      : []),
+    c.env.DB.prepare(
+      `UPDATE requests SET status=?,principalMinor=?,indexedMinor=?,endsOn=?,releaseOn=?,releasedAt=?,externalNumber=?,approvedBy=?,paymentReference=?,committeeApprovalId=?,committeeReviewReference=?,version=version+1 WHERE id=? AND version=?`,
+    ).bind(
+      status!,
+      amended.principalMinor,
+      after.indexedMinor,
+      amended.endsOn,
+      amended.releaseOn,
+      releasedAt,
+      externalNumber,
+      after.approvedBy,
+      after.paymentReference,
+      committeeApprovalId,
+      committeeReviewReference,
+      id,
+      input.version,
+    ),
+    ...(valuation?.parts.length
+      ? [calculationStatement(c.env.DB, id, amended.principalMinor, valuation, user.id)]
+      : []),
+    eventStatement(c.env.DB, {
+      entityType: 'guarantee',
+      entityId: id,
+      actor: user.id,
+      action: actionLabels[input.action],
+      before: g,
+      after,
+      reason: input.reason + (input.reference ? ` · אסמכתה: ${input.reference}` : ''),
+    }),
+  ]);
+  // Conditions and request version are checked in the same write transaction.
+  await c.env.DB.batch(
+    checkedFacility
+      ? guardedStatements(
+          c.env.DB,
+          'SELECT 1 FROM facility_balances WHERE id=? AND version=? AND activeMinor=? AND reservedMinor=?',
+          [
+            checkedFacility.id,
+            checkedFacility.version,
+            checkedFacility.activeMinor,
+            checkedFacility.reservedMinor,
+          ],
+          statements,
+        )
+      : statements,
+  );
+  return c.json({ ok: true });
+});
+guarantees.get('/export', async (c) => {
+  const u = c.get('user');
+  requirePermission(u, 'export');
+  const { where, bindings } = guaranteeFilters(c.req.query());
+  const data = await c.env.DB.prepare(
+    guaranteeSelect + where + ' ORDER BY r.createdAt DESC LIMIT 10001',
+  )
+    .bind(...bindings)
+    .all<Parameters<typeof mapGuarantee>[0]>();
+  if (data.results.length > 10000) deny('הייצוא מוגבל ל־10,000 רשומות. נדרש פיצול הדוח.', 422);
+  await eventStatement(c.env.DB, {
+    entityType: 'export',
+    entityId: crypto.randomUUID(),
+    actor: u.id,
+    action: 'ייצוא ערבויות',
+    after: { count: data.results.length },
+    reason: 'ייצוא Excel',
+  }).run();
+  return c.json(data.results.map(mapGuarantee));
+});

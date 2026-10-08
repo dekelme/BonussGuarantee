@@ -1,0 +1,140 @@
+import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import { bodyLimit } from 'hono/body-limit';
+import { ZodError } from 'zod';
+import { authenticate, checkPerimeter, passwordExpired, publicUser } from './auth';
+import { accounts } from './accounts';
+import { facilities } from './facilities';
+import { indexation, syncAll } from './indexation';
+import { directories } from './directories';
+import { settings } from './settings';
+import { paymentNotices } from './payment-notice';
+import { guarantees } from './guarantees';
+import { documents } from './documents';
+import { alerts } from './alerts';
+import { agents } from './agents';
+import { history } from './history';
+import { issuance } from './issuance';
+import { getEvents, getFacilities } from './db';
+import { portfolio } from './portfolio';
+import { deny, requirePermission, type AppContext } from './http';
+import type { Company, Beneficiary, Fronter } from '../shared/domain';
+const app = new Hono<AppContext>();
+app.use(
+  '/api/*',
+  bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: 'הבקשה גדולה מדי' }, 413) }),
+);
+app.use('/api/*', async (c, next) => {
+  c.header('Cache-Control', 'no-store');
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'no-referrer');
+  let status = 500;
+  try {
+    const origin = c.req.header('Origin');
+    if (
+      !['GET', 'HEAD'].includes(c.req.method) &&
+      (!origin || origin !== new URL(c.req.url).origin)
+    )
+      deny('מקור בקשה לא מורשה', 403);
+    const accessEmail = await checkPerimeter(c.req.raw, c.env);
+    c.set('accessEmail', accessEmail);
+    if (c.req.path !== '/api/auth/login') {
+      const account = await authenticate(c.req.raw, c.env);
+      if (accessEmail && accessEmail !== account.email.toLowerCase())
+        throw new HTTPException(403, { message: 'החשבון צריך להתאים לזהות הארגונית המחוברת' });
+      c.set('account', account);
+      c.set('user', publicUser(account));
+      if (passwordExpired(account) && !c.req.path.startsWith('/api/auth/'))
+        throw new HTTPException(403, { message: 'יש להחליף סיסמה לפני המשך העבודה' });
+    }
+    await next();
+    status = c.res.status;
+  } catch (error) {
+    status = error instanceof HTTPException ? error.status : 500;
+    throw error;
+  } finally {
+    await c.env.DB.prepare(
+      'INSERT INTO access_logs(id,actor,method,path,status,sourceIp) VALUES(?,?,?,?,?,?)',
+    )
+      .bind(
+        crypto.randomUUID(),
+        c.get('user')?.id ?? 'anonymous',
+        c.req.method,
+        c.req.path,
+        status,
+        c.req.header('CF-Connecting-IP') ?? 'local',
+      )
+      .run();
+  }
+});
+app.route('/api', accounts);
+app.route('/api/facilities', facilities);
+app.route('/api', indexation);
+app.route('/api', directories);
+app.route('/api/settings', settings);
+app.route('/api', paymentNotices);
+app.route('/api', guarantees);
+app.route('/api', documents);
+app.route('/api', alerts);
+app.route('/api', agents);
+app.route('/api', history);
+app.route('/api', issuance);
+app.get('/api/bootstrap', async (c) => {
+  const [companies, beneficiaries, fronters, facilities] = await Promise.all([
+    c.env.DB.prepare('SELECT * FROM companies ORDER BY name').all<Company>(),
+    c.env.DB.prepare('SELECT * FROM beneficiaries ORDER BY name').all<Beneficiary>(),
+    c.env.DB.prepare('SELECT * FROM fronters ORDER BY name').all<Fronter>(),
+    getFacilities(c.env.DB),
+  ]);
+  return c.json({
+    user: c.get('user'),
+    demo: c.env.ENVIRONMENT === 'development' && c.env.LOCAL_DEMO === 'true',
+    companies: companies.results,
+    beneficiaries: beneficiaries.results,
+    fronters: fronters.results,
+    facilities,
+  });
+});
+app.get('/api/portfolio', async (c) => c.json(await portfolio(c.env.DB)));
+app.get('/api/audit', async (c) => {
+  requirePermission(c.get('user'), 'audit');
+  return c.json(await getEvents(c.env.DB));
+});
+app.notFound((c) => c.json({ error: 'הנתיב אינו קיים' }, 404));
+app.onError((err, c) => {
+  if (
+    ['ISSUANCE_DOCUMENTS_REQUIRED', 'WORDING_REVIEW_INVALID', 'ISSUANCE_EVIDENCE_INVALID'].some(
+      (code) => err.message.includes(code),
+    )
+  )
+    return c.json(
+      {
+        error: 'גרסת הנוסח או תנאי הערבות השתנו. נדרש אישור נוסח וקישור מסמך חתום תואם לפני הנפקה.',
+      },
+      422,
+    );
+  if (err.message.includes('STALE_VERSION'))
+    return c.json({ error: 'הרשומה עודכנה במקביל. יש לרענן ולנסות שוב.' }, 409);
+  if (err.message.includes('last_active_admin'))
+    return c.json({ error: 'לא ניתן להשבית את מנהל המערכת הפעיל האחרון' }, 409);
+  if (err instanceof ZodError)
+    return c.json({ error: err.issues.map((i) => i.message).join(' · ') }, 422);
+  if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+  if (err.message.includes('CAPACITY_EXCEEDED'))
+    return c.json({ error: 'אין יתרה מספקת במסגרת. ייתכן שבקשה אחרת שריינה אותה כעת.' }, 409);
+  if (err.message.includes('UNIQUE constraint'))
+    return c.json({ error: 'כבר קיימת רשומה עם אותו מזהה או מספר גרסה' }, 409);
+  if (err.message.includes('FOREIGN KEY'))
+    return c.json({ error: 'אחת הרשומות המקושרות אינה קיימת' }, 422);
+  console.error(
+    JSON.stringify({ event: 'request_failed', path: new URL(c.req.url).pathname, type: err.name }),
+  );
+  return c.json({ error: 'הפעולה לא הושלמה. יש לנסות שוב או לפנות למנהל המערכת.' }, 500);
+});
+export { app };
+export default {
+  fetch: app.fetch,
+  scheduled: async (_event: ScheduledController, env: Env) => {
+    await syncAll(env.DB);
+  },
+};

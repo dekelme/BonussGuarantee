@@ -1,0 +1,211 @@
+import { useState, type FormEvent } from 'react';
+import { can, type Bootstrap, type DocumentLink, type Guarantee } from '../../shared/domain';
+import type { IssuanceReadiness, WordingReview } from '../../shared/issuance';
+import { api, useApi } from '../lib/api';
+import { datetime } from '../lib/format';
+import { ErrorBox, Field, Loading } from '../components/ui';
+
+export function IssuancePanel({
+  guarantee: g,
+  documents,
+  user,
+  revision,
+  onChanged,
+  onDocuments,
+}: {
+  guarantee: Guarantee;
+  documents: DocumentLink[];
+  user: Bootstrap['user'];
+  revision: number;
+  onChanged: () => void;
+  onDocuments: () => void;
+}) {
+  const { data, loading, error } = useApi<{
+    readiness: IssuanceReadiness;
+    reviews: WordingReview[];
+  }>(`/guarantees/${encodeURIComponent(g.id)}/issuance`, revision);
+  const [busy, setBusy] = useState(false),
+    [saveError, setSaveError] = useState('');
+  const state = data?.readiness;
+  const draft = documents.find((d) => d.id === state?.draftId);
+  const signed = documents.find((d) => d.id === state?.signedDocumentId);
+  const beforeIssue = ['draft', 'approval', 'payment', 'ready'].includes(g.status);
+  const canReview =
+    beforeIssue &&
+    can(user.role, 'approve') &&
+    g.createdBy !== user.id &&
+    draft &&
+    draft.actorId !== user.id;
+  async function save(
+    event: FormEvent<HTMLFormElement>,
+    kind: 'wording-review' | 'issuance-evidence',
+  ) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setSaveError('');
+    try {
+      await api(`/guarantees/${encodeURIComponent(g.id)}/${kind}`, {
+        version: g.version,
+        reference: form.get('reference'),
+        reason: form.get('reason'),
+        ...(kind === 'wording-review'
+          ? { documentId: draft?.id, decision: form.get('decision') }
+          : {
+              documentId: form.get('documentId'),
+              reviewId: state?.reviewId,
+              verified: form.get('verified') === 'on',
+            }),
+      });
+      onChanged();
+    } catch (e) {
+      setSaveError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (loading) return <Loading />;
+  if (error || !state) return <ErrorBox message={error || 'לא ניתן לטעון את מצב ההנפקה'} />;
+  return (
+    <>
+      <p className="form-note">
+        מסמך הערבות נוצר ונחתם אצל הפרונטר, מחוץ למערכת. כאן מאשרים את גרסת הנוסח ומתעדים קישור
+        למסמך החתום לפני רישום ההנפקה.
+      </p>
+      <dl className="details-grid">
+        <div>
+          <dt>גרסת הנוסח האחרונה</dt>
+          <dd>
+            {draft ? (
+              <a href={draft.url} target="_blank" rel="noreferrer">
+                {draft.name} · גרסה {draft.version}
+              </a>
+            ) : (
+              'יש לקשר טיוטת ערבות או נוסח ערבות'
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>אישור נוסח</dt>
+          <dd>
+            {state.wordingApproved
+              ? 'מאושר לתנאי הערבות הנוכחיים'
+              : state.decision === 'rejected'
+                ? 'הנוסח נדחה — נדרש תיקון ואישור'
+                : 'נדרש אישור לגרסה ולתנאים הנוכחיים'}
+          </dd>
+        </div>
+        <div>
+          <dt>מסמך חתום</dt>
+          <dd>
+            {signed && state.wordingApproved ? (
+              <a href={signed.url} target="_blank" rel="noreferrer">
+                {signed.name} · גרסה {signed.version}
+              </a>
+            ) : (
+              'טרם אומת מסמך חתום לנוסח המאושר'
+            )}
+          </dd>
+        </div>
+      </dl>
+      <button className="button secondary" onClick={onDocuments}>
+        פתיחת מסמכים וקישור גרסה
+      </button>
+      <ErrorBox message={saveError} />
+      {beforeIssue && draft && !canReview && !state.wordingApproved && (
+        <p className="form-note">
+          נדרש אישור של מאשר או מנהל עסקי, שאינו יוצר הבקשה ואינו מעלה הנוסח.
+        </p>
+      )}
+      {canReview && (
+        <form className="record-form" onSubmit={(e) => save(e, 'wording-review')}>
+          <h3>בדיקת הנוסח האחרון</h3>
+          <div className="form-grid">
+            <Field label="החלטה">
+              <select name="decision">
+                <option value="approved">אישור הנוסח</option>
+                <option value="rejected">דחיית הנוסח</option>
+              </select>
+            </Field>
+            <ReviewFields />
+          </div>
+          <button className="button primary" disabled={busy}>
+            {busy ? 'שומר…' : 'שמירת החלטה'}
+          </button>
+        </form>
+      )}
+      {g.status === 'ready' && !!state.wordingApproved && can(user.role, 'write') && (
+        <form className="record-form" onSubmit={(e) => save(e, 'issuance-evidence')}>
+          <h3>אימות המסמך החתום אצל הפרונטר</h3>
+          <div className="form-grid">
+            <Field label="מסמך ערבות סופית">
+              <select name="documentId" required defaultValue="">
+                <option value="" disabled>
+                  בחירת מסמך מקושר
+                </option>
+                {documents
+                  .filter((d) => d.kind === 'ערבות סופית')
+                  .map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} · גרסה {d.version}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+            <ReviewFields />
+          </div>
+          <label className="check-line">
+            <input type="checkbox" name="verified" required />
+            בדקתי שהמסמך חתום ותואם לנוסח המאושר ולתנאי הערבות
+          </label>
+          <button className="button primary" disabled={busy}>
+            {busy ? 'שומר…' : 'תיעוד אימות מסמך חתום'}
+          </button>
+        </form>
+      )}
+      {!!data?.reviews.length && (
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>נוסח</th>
+                <th>החלטה</th>
+                <th>בודק</th>
+                <th>אסמכתה</th>
+                <th>מועד</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.reviews.map((r) => (
+                <tr key={r.id}>
+                  <td>
+                    {r.documentName} · {r.documentVersion}
+                  </td>
+                  <td>
+                    {r.decision === 'approved' ? 'אושר' : 'נדחה'}
+                    <small>{r.reason}</small>
+                  </td>
+                  <td>{r.actor}</td>
+                  <td>{r.reference}</td>
+                  <td>{datetime(r.createdAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+function ReviewFields() {
+  return (
+    <>
+      <Field label="אסמכתה">
+        <input name="reference" required maxLength={200} />
+      </Field>
+      <Field label="הערת בדיקה">
+        <textarea name="reason" required minLength={3} maxLength={2000} rows={2} />
+      </Field>
+    </>
+  );
+}

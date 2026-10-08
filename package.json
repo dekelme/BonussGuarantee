@@ -1,0 +1,46 @@
+{
+  "name": "bonus-guarantees",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "dev:api": "wrangler dev --local --ip 127.0.0.1 --port 8787",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:migrate": "wrangler d1 migrations apply bonus-guarantees --local",
+    "db:seed": "wrangler d1 execute bonus-guarantees --local --file db/seed.sql",
+    "db:seed:agents": "wrangler d1 execute bonus-guarantees --local --file db/agent-demo.sql",
+    "cf:types": "wrangler types --strict-vars=false",
+    "deploy": "npm run build && wrangler deploy",
+    "check": "npm run typecheck && npm test && npm run build",
+    "format": "prettier --write src server shared tests tools docs *.json *.ts *.md",
+    "format:check": "prettier --check src server shared tests tools docs *.json *.ts *.md"
+  },
+  "dependencies": {
+    "@fontsource/heebo": "^5.3.0",
+    "exceljs": "^4.4.0",
+    "hono": "^4.13.13",
+    "jose": "^6.2.12",
+    "lucide-react": "^1.52.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261004.1",
+    "@types/node": "^26.6.4",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "prettier": "^3.9.9",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.2",
+    "vitest": "^5.0.3",
+    "wrangler": "^4.147.0"
+  },
+  "engines": {
+    "node": ">=24 <25"
+  }
+}

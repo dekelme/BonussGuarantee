@@ -1,0 +1,369 @@
+import { useQueryState } from '../lib/query-state';
+import { DocumentsPanel } from './DocumentsPanel';
+import { IssuancePanel } from './IssuancePanel';
+import { HistoryPanel } from './HistoryPanel';
+import { useState, type FormEvent } from 'react';
+import { ArrowLeft, ExternalLink, FileText, CheckCircle2 } from 'lucide-react';
+import {
+  type Guarantee,
+  type AuditEvent,
+  type DocumentLink,
+  type Bootstrap,
+  type ChangeInput,
+  guaranteeTypes,
+  can,
+  availableActions,
+  actionLabels,
+} from '../../shared/domain';
+import { api, useApi } from '../lib/api';
+import { money, date } from '../lib/format';
+import { Modal, Field, ErrorBox, Loading, Badge, Progress } from '../components/ui';
+import { GuaranteeIndexation } from './Indexation';
+import { GuaranteeAgent } from './AgentCommissions';
+import { isReleaseAction, releaseEligibleOn } from '../../shared/release';
+import { today } from '../../shared/domain';
+export function GuaranteeDetail({
+  id,
+  bootstrap,
+  revision,
+  onClose,
+  onChanged,
+}: {
+  id: string;
+  bootstrap: Bootstrap;
+  revision: number;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const { data, error, loading } = useApi<{
+    guarantee: Guarantee;
+    events: AuditEvent[];
+    documents: DocumentLink[];
+  }>(`/guarantees/${encodeURIComponent(id)}`, revision);
+  const [tab, setTab] = useQueryState('guarantee.tab', 'details', [
+    'details',
+    'pricing',
+    'indexation',
+    'agent',
+    'issuance',
+    'documents',
+    'history',
+  ]);
+  const [action, setAction] = useState<ChangeInput['action']>();
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const g = data?.guarantee;
+  const role = bootstrap.user.role;
+  const facility = bootstrap.facilities.find((f) => f.id === g?.facilityId);
+  const restrictions = facility?.committeeRequired ? facility.committee?.restrictions : '';
+  const actions = g
+    ? availableActions(g.status, role).filter(
+        (a) =>
+          (a !== 'approve' || g.createdBy !== bootstrap.user.id) &&
+          (a !== 'reviewCommittee' || !!facility?.committeeRequired),
+      )
+    : [];
+  const next = actions.find((a) => ['submit', 'approve', 'payment', 'issue'].includes(a));
+  const additional = actions.filter((a) => a !== next);
+  async function saveAction(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!action || !g) return;
+    const form = new FormData(e.currentTarget);
+    setBusy(true);
+    setActionError('');
+    try {
+      await api(`/guarantees/${encodeURIComponent(id)}/actions`, {
+        version: g.version,
+        action,
+        reason: form.get('reason'),
+        reference: form.get('reference') ?? '',
+        ...(action === 'external' ? { externalNumber: form.get('externalNumber') } : {}),
+        ...(action === 'amend'
+          ? {
+              principalMinor: Math.round(Number(form.get('amount')) * 100),
+              endsOn: form.get('endsOn'),
+              releaseOn: form.get('releaseOn'),
+            }
+          : {}),
+      });
+      setAction(undefined);
+      onChanged();
+    } catch (e) {
+      setActionError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal
+      title={g?.number ?? 'כרטיס בקשת ערבות'}
+      subtitle={g ? `${g.companyName} · ${guaranteeTypes[g.type]}` : ''}
+      onClose={onClose}
+      wide
+    >
+      {loading ? (
+        <Loading />
+      ) : error ? (
+        <ErrorBox message={error} />
+      ) : (
+        g && (
+          <>
+            <div className="detail-hero">
+              <div>
+                <span>סכום הערבות</span>
+                <strong>{money(g.principalMinor)}</strong>
+                <small>{g.beneficiaryName}</small>
+              </div>
+              <Badge status={g.status} />
+              <div className="detail-end">
+                <span>בתוקף עד</span>
+                <strong>{date(g.endsOn)}</strong>
+              </div>
+            </div>
+            <div className="detail-progress">
+              <Progress status={g.status} full />
+            </div>
+            <div className="tabs">
+              {[
+                ['details', 'פרטי הערבות'],
+                ['pricing', 'תמחור'],
+                ['indexation', 'הצמדה'],
+                ['agent', 'סוכן ועמלות'],
+                ['issuance', 'נוסח והנפקה'],
+                ['documents', `מסמכים (${data!.documents.length})`],
+                ['history', 'היסטוריית פעולות'],
+              ].map(([k, label]) => (
+                <button className={tab === k ? 'active' : ''} key={k} onClick={() => setTab(k)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="modal-body detail-body">
+              <ErrorBox message={actionError} />
+              {tab === 'issuance' && (
+                <IssuancePanel
+                  guarantee={g}
+                  documents={data!.documents}
+                  user={bootstrap.user}
+                  revision={revision}
+                  onChanged={onChanged}
+                  onDocuments={() => setTab('documents')}
+                />
+              )}
+              {tab === 'agent' && (
+                <GuaranteeAgent id={id} user={bootstrap.user} onChanged={onChanged} />
+              )}
+              {tab === 'indexation' && (
+                <GuaranteeIndexation guarantee={g} user={bootstrap.user} onChanged={onChanged} />
+              )}
+              {tab === 'details' && (
+                <>
+                  <dl className="details-grid">
+                    {[
+                      ['חברה נערבת', g.companyName],
+                      ['חברה ערבה', g.guarantorName ?? 'לא הוזנה'],
+                      ['ח.פ. חברה ערבה', g.guarantorRegistration ?? '—'],
+                      ['קבוצה בעסקה', g.groupSnapshot ?? 'לא נשמרה בעת ההקמה (רשומה קודמת)'],
+                      ['מזהה עסקה', g.id],
+                      ['מסגרת', g.facilityName],
+                      ['מוטב', g.beneficiaryName],
+                      ['סוג הערבות', guaranteeTypes[g.type]],
+                      ['תחילת תוקף', date(g.startsOn)],
+                      ['תאריך הנפקה', g.issuedAt ? date(g.issuedAt.slice(0, 10)) : 'טרם הונפקה'],
+                      ['התראה ייעודית', g.alertOn ? date(g.alertOn) : 'לא הוגדרה'],
+                      ['סיום תוקף', date(g.endsOn)],
+                      ['שחרור צפוי', date(g.releaseOn)],
+                      ['ימי חילוט', String(g.claimDays)],
+                      ['שחרור ידני אפשרי החל מ־', date(releaseEligibleOn(g))],
+                      ['חשיפה משוערכת', money(g.indexedMinor)],
+                      ['מספר חוזה', g.contractNumber || '—'],
+                      ['מספר פרונטר', g.externalNumber || '—'],
+                      ['מזהה Fireberry', g.crmReference || '—'],
+                    ].map(([k, v]) => (
+                      <div key={k}>
+                        <dt>{k}</dt>
+                        <dd>{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {g.folderUrl && (
+                    <a
+                      className="document-link"
+                      href={g.folderUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <FileText size={18} />
+                      לתיקיית המסמכים
+                      <ExternalLink size={15} />
+                    </a>
+                  )}
+                  {g.notes && <p className="form-note">{g.notes}</p>}
+                  {g.status === 'expired' && !g.releasedAt && (
+                    <p className="form-note">
+                      הערבות פקעה, אך המסגרת עדיין תפוסה. נדרשת פעולת החזרה ושחרור עם אסמכתה.
+                    </p>
+                  )}
+                  {g.status === 'claimed' && (
+                    <p className="form-note">
+                      המסגרת נשארת תפוסה עד להשלמת בירור החילוט והסדרת החשיפה.
+                    </p>
+                  )}
+                </>
+              )}
+              {tab === 'pricing' && (
+                <>
+                  {can(role, 'export') && (
+                    <a
+                      className="button secondary"
+                      href={`/api/guarantees/${g.id}/payment-notice`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      הפקת נספח עמלות להדפסה
+                    </a>
+                  )}
+                  <p className="form-note">
+                    תמונת התמחור שנשמרה בעת יצירת הבקשה. שינויים בסכום או בתקופה מתועדים בנפרד ואינם
+                    משנים את התמחור המקורי.
+                  </p>
+                  <div className="price-breakdown">
+                    {[
+                      ['קרן בעת התמחור', money(g.pricing.principalMinor)],
+                      ['ימי ערבות', `${g.pricing.days} · בסיס ${g.pricing.basis}`],
+                      ['שיעור שנתי', `${g.pricing.annualRateBps / 100}%`],
+                      ['עמלה מחושבת', money(g.pricing.calculatedMinor)],
+                      ['עמלה לאחר מינימום', money(g.pricing.feeMinor)],
+                      ['עמלת מסמכים', money(g.pricing.documentFeeMinor)],
+                      ['מע״מ', money(g.pricing.vatMinor)],
+                      ['סך לתשלום', money(g.pricing.totalMinor)],
+                    ].map(([k, v]) => (
+                      <div key={k}>
+                        <span>{k}</span>
+                        <b>{v}</b>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+              {tab === 'documents' && (
+                <DocumentsPanel
+                  entityId={id}
+                  entityType="guarantee"
+                  documents={data!.documents}
+                  editable={can(role, 'write')}
+                  onSaved={onChanged}
+                />
+              )}
+              {tab === 'history' && (
+                <HistoryPanel entityType="guarantee" entityId={id} revision={revision} />
+              )}
+              {action && (
+                <form onSubmit={saveAction} className="action-form">
+                  <h3>{actionLabels[action]}</h3>
+                  {restrictions && <p className="form-note">מגבלות ועדה לבדיקה: {restrictions}</p>}
+                  {action === 'issue' && (
+                    <p className="form-note">
+                      פעולה זו מקצה מספר מערכת ורושמת ערבות כפעילה. היא אינה חותמת או שולחת מסמך
+                      ערבות משפטי.
+                    </p>
+                  )}
+                  <div className="form-grid">
+                    <Field label="נימוק / תיעוד הפעולה *">
+                      <textarea name="reason" required minLength={3} rows={2} />
+                    </Field>
+                    {(['payment', 'return', 'claim', 'settleClaim', 'reviewCommittee'].includes(
+                      action,
+                    ) ||
+                      (restrictions && ['approve', 'amend'].includes(action))) && (
+                      <Field label="מספר אסמכתה *">
+                        <input name="reference" required />
+                      </Field>
+                    )}
+                    {action === 'external' && (
+                      <Field label="מספר ערבות אצל הפרונטר">
+                        <input name="externalNumber" required defaultValue={g.externalNumber} />
+                      </Field>
+                    )}
+                    {action === 'amend' && (
+                      <>
+                        <Field label="סכום הקרן בש״ח">
+                          <input
+                            name="amount"
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            defaultValue={g.principalMinor / 100}
+                            required
+                          />
+                        </Field>
+                        <Field label="סיום תוקף">
+                          <input name="endsOn" type="date" defaultValue={g.endsOn} required />
+                        </Field>
+                        <Field label="שחרור צפוי">
+                          <input name="releaseOn" type="date" defaultValue={g.releaseOn} required />
+                        </Field>
+                      </>
+                    )}
+                  </div>
+                  <div className="button-group">
+                    <button className="button primary" disabled={busy}>
+                      {busy ? 'שומר…' : 'אישור הפעולה'}
+                      <CheckCircle2 size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      className="button secondary"
+                      onClick={() => setAction(undefined)}
+                    >
+                      ביטול
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+            <footer className="detail-footer">
+              {next && can(role, next === 'approve' ? 'approve' : 'write') && (
+                <button
+                  className="button primary"
+                  onClick={() => {
+                    setAction(next);
+                    setActionError('');
+                  }}
+                >
+                  {actionLabels[next]}
+                  <ArrowLeft size={16} />
+                </button>
+              )}
+              {additional.length > 0 && (
+                <select
+                  aria-label="פעולות נוספות"
+                  value=""
+                  onChange={(e) => {
+                    setAction(e.target.value as ChangeInput['action']);
+                    setActionError('');
+                  }}
+                >
+                  <option value="">פעולות נוספות</option>
+                  {additional.map((a) => (
+                    <option
+                      key={a}
+                      value={a}
+                      disabled={isReleaseAction(a) && today() < releaseEligibleOn(g)}
+                    >
+                      {actionLabels[a as ChangeInput['action']]}
+                      {isReleaseAction(a) && today() < releaseEligibleOn(g)
+                        ? ` — החל מ־${date(releaseEligibleOn(g))}`
+                        : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <small>כל פעולה נשמרת בהיסטוריית הערבות</small>
+            </footer>
+          </>
+        )
+      )}
+    </Modal>
+  );
+}

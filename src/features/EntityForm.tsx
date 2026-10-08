@@ -1,0 +1,224 @@
+import { useState, type FormEvent } from 'react';
+import type { Bootstrap } from '../../shared/domain';
+import { guaranteeTypes, today } from '../../shared/domain';
+import { api } from '../lib/api';
+import { Modal, Field, ErrorBox } from '../components/ui';
+export type EntityKind = 'companies' | 'beneficiaries' | 'facilities';
+export function EntityForm({
+  kind,
+  bootstrap,
+  onClose,
+  onSaved,
+}: {
+  kind: EntityKind;
+  bootstrap: Bootstrap;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const labels = { companies: 'הקמת חברה', beneficiaries: 'הקמת מוטב', facilities: 'הקמת מסגרת' };
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    const f = new FormData(e.currentTarget);
+    const val = (k: string) => String(f.get(k) ?? '');
+    const num = (k: string) => Number(f.get(k));
+    let data: unknown;
+    if (kind === 'companies')
+      data = {
+        name: val('name'),
+        registration: val('registration'),
+        groupName: val('groupName'),
+        parentId: val('parentId') || null,
+        industry: val('industry'),
+      };
+    else if (kind === 'beneficiaries')
+      data = {
+        name: val('name'),
+        kind: val('kind'),
+        registration: val('registration'),
+        address: val('address'),
+      };
+    else
+      data = {
+        name: val('name'),
+        companyId: val('companyId'),
+        companyIds: f.getAll('companyIds'),
+        limitMinor: Math.round(num('limit') * 100),
+        expiresOn: val('expiresOn'),
+        minMinor: Math.round(num('min') * 100),
+        maxMinor: Math.round(num('max') * 100),
+        maxDays: num('maxDays'),
+        annualRateBps: Math.round(num('rate') * 100),
+        minFeeMinor: Math.round(num('minFee') * 100),
+        documentFeeMinor: Math.round(num('docFee') * 100),
+        vatBps: Math.round(num('vat') * 100),
+        allowedTypes: f.getAll('types'),
+        committeeRequired: f.has('committeeRequired') ? 1 : 0,
+      };
+    try {
+      await api(`/${kind}`, data);
+      onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title={labels[kind]} onClose={onClose} wide={kind === 'facilities'}>
+      <form onSubmit={submit}>
+        <div className="modal-body">
+          <ErrorBox message={error} />
+          <div className="form-grid">
+            <Field label={kind === 'companies' ? 'שם משפטי *' : 'שם *'}>
+              <input name="name" required maxLength={200} />
+            </Field>
+            {kind === 'companies' && (
+              <>
+                <Field label="ח.פ. *">
+                  <input name="registration" required pattern="[0-9]{9}" maxLength={9} />
+                </Field>
+                <Field label="קבוצה *">
+                  <input name="groupName" required />
+                </Field>
+                <Field label="ענף *">
+                  <input name="industry" required />
+                </Field>
+                <Field label="חברת אם">
+                  <select name="parentId">
+                    <option value="">ללא</option>
+                    {bootstrap.companies.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </>
+            )}
+            {kind === 'beneficiaries' && (
+              <>
+                <Field label="סוג מוטב">
+                  <select name="kind">
+                    <option value="government">ממשלתי</option>
+                    <option value="private">פרטי</option>
+                    <option value="other">אחר</option>
+                  </select>
+                </Field>
+                <Field label="מספר מזהה">
+                  <input name="registration" />
+                </Field>
+                <Field label="כתובת">
+                  <input name="address" />
+                </Field>
+              </>
+            )}
+            {kind === 'facilities' && (
+              <>
+                <Field label="חברה ראשית *">
+                  <select name="companyId" required>
+                    <option value="">בחירה</option>
+                    {bootstrap.companies.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="סכום מסגרת בש״ח *">
+                  <input name="limit" required type="number" min="1" />
+                </Field>
+                <Field label="תוקף המסגרת *">
+                  <input name="expiresOn" required type="date" min={today()} />
+                </Field>
+                <label className="check-option">
+                  <input name="committeeRequired" type="checkbox" />
+                  נדרש אישור ועדה לפני שריון והנפקה
+                </label>
+                <Field label="סכום מינימלי לערבות בש״ח">
+                  <input name="min" required type="number" min="1" defaultValue={10000} />
+                </Field>
+                <Field label="סכום מקסימלי לערבות בש״ח">
+                  <input name="max" required type="number" min="1" />
+                </Field>
+                <Field label="תקופה מקסימלית בימים">
+                  <input
+                    name="maxDays"
+                    required
+                    type="number"
+                    min="1"
+                    max="3650"
+                    defaultValue={1095}
+                  />
+                </Field>
+                <Field label="שיעור עמלה שנתי (%)">
+                  <input
+                    name="rate"
+                    required
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.01"
+                    defaultValue={1.5}
+                  />
+                </Field>
+                <Field label="עמלת מינימום בש״ח">
+                  <input name="minFee" required type="number" min="0" defaultValue={500} />
+                </Field>
+                <Field label="עמלת מסמכים בש״ח">
+                  <input name="docFee" required type="number" min="0" defaultValue={150} />
+                </Field>
+                <Field label="מע״מ (%)" hint="פרמטר תמחור ארגוני; יש לאשר לפני שימוש">
+                  <input
+                    name="vat"
+                    required
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.01"
+                    defaultValue={18}
+                  />
+                </Field>
+                <div className="full-width">
+                  <Field label="חברות מורשות *">
+                    <div className="checkbox-grid">
+                      {bootstrap.companies.map((c) => (
+                        <label key={c.id}>
+                          <input name="companyIds" type="checkbox" value={c.id} />
+                          {c.name}
+                        </label>
+                      ))}
+                    </div>
+                  </Field>
+                </div>
+                <div className="full-width">
+                  <Field label="סוגי ערבויות מותרים *">
+                    <div className="checkbox-grid">
+                      {Object.entries(guaranteeTypes).map(([k, v]) => (
+                        <label key={k}>
+                          <input name="types" type="checkbox" value={k} defaultChecked />
+                          {v}
+                        </label>
+                      ))}
+                    </div>
+                  </Field>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+        <footer className="modal-footer">
+          <button type="button" className="button secondary" onClick={onClose}>
+            ביטול
+          </button>
+          <button className="button primary" disabled={busy}>
+            {busy ? 'שומר…' : 'שמירה'}
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  );
+}

@@ -1,0 +1,1510 @@
+import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync, readdirSync } from 'node:fs';
+import { app } from '../server/index';
+import { hashPassword, tokenHash } from '../server/password';
+import { syncSeries } from '../server/indexation';
+import { generateKeyPair, exportJWK, SignJWT } from 'jose';
+import { today } from '../shared/domain';
+import { issuanceAlerts } from '../server/issuance';
+let db: DatabaseSync, env: Env;
+const testPassword = 'Testing-only-5824';
+class Statement {
+  params: (string | number | null)[] = [];
+  constructor(private sql: string) {}
+  bind(...params: (string | number | null)[]) {
+    const s = new Statement(this.sql);
+    s.params = params;
+    return s;
+  }
+  async first<T>() {
+    return (db.prepare(this.sql).get(...this.params) ?? null) as T | null;
+  }
+  async all<T>() {
+    return { results: db.prepare(this.sql).all(...this.params) as T[], success: true, meta: {} };
+  }
+  async run() {
+    const s = db.prepare(this.sql);
+    const result = s.columns().length ? s.all(...this.params) : s.run(...this.params);
+    const changes = db.prepare('SELECT changes() n').get()?.n;
+    return {
+      results: Array.isArray(result) ? result : [],
+      success: true,
+      meta: { changes: Number(changes) },
+    };
+  }
+}
+beforeEach(async () => {
+  db = new DatabaseSync(':memory:');
+  for (const f of readdirSync('db/migrations').sort())
+    db.exec(readFileSync(`db/migrations/${f}`, 'utf8'));
+  const hash = await hashPassword(testPassword);
+  for (const role of ['admin', 'manager', 'operator', 'approver', 'viewer'])
+    db.prepare(
+      `INSERT INTO users(id,email,name,role,passwordHash,passwordChangedAt,mustChangePassword) VALUES(?,?,?,?,?,?,0)`,
+    ).run(role, `${role}@example.test`, role, role, hash, new Date().toISOString());
+  db.exec(`INSERT INTO companies(id,name,registration,groupName,industry) VALUES('c','Company','123456789','Group','build');INSERT INTO beneficiaries(id,name,kind) VALUES('b','Beneficiary','private');
+    INSERT INTO facilities(id,name,companyId,limitMinor,expiresOn,minMinor,maxMinor,maxDays,allowedTypes,annualRateBps,minFeeMinor,documentFeeMinor,vatBps) VALUES('f','Facility','c',1000000,'2099-01-01',1,1000000,3650,'["performance"]',150,100,100,1800);
+    INSERT INTO facility_companies VALUES('f','c');`);
+  env = {
+    ENVIRONMENT: 'development',
+    LOCAL_DEMO: 'true',
+    DB: {
+      prepare: (sql: string) => new Statement(sql),
+      batch: async (statements: Statement[]) => {
+        db.exec('BEGIN');
+        try {
+          const results = [];
+          for (const s of statements) results.push(await s.run());
+          db.exec('COMMIT');
+          return results;
+        } catch (e) {
+          db.exec('ROLLBACK');
+          throw e;
+        }
+      },
+    },
+  } as unknown as Env;
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  db.close();
+});
+async function request(path: string, body?: unknown, cookie = '', origin = 'http://localhost') {
+  return app.request(
+    `http://localhost/api${path}`,
+    {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: cookie },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    },
+    env,
+  );
+}
+async function login(role: string) {
+  const response = await request('/auth/login', {
+    email: `${role}@example.test`,
+    password: testPassword,
+  });
+  expect(response.status).toBe(200);
+  return response.headers.get('set-cookie')!.split(';')[0];
+}
+async function prepareExternalIssuance(id: string, operator: string, approver: string) {
+  const version = Number(db.prepare('SELECT version FROM requests WHERE id=?').get(id)?.version);
+  const doc = async (kind: string) => {
+    const r = await request(
+      '/documents',
+      {
+        entityId: id,
+        entityType: 'guarantee',
+        name: kind,
+        kind,
+        url: 'https://example.test/document',
+        version: 1,
+        notes: 'Test document',
+      },
+      operator,
+    );
+    expect(r.status).toBe(201);
+    return ((await r.json()) as { id: string }).id;
+  };
+  const draftId = await doc('נוסח ערבות');
+  const review = await request(
+    `/guarantees/${id}/wording-review`,
+    {
+      version,
+      documentId: draftId,
+      decision: 'approved',
+      reference: 'REVIEW-TEST',
+      reason: 'Independent wording check',
+    },
+    approver,
+  );
+  expect(review.status, await review.clone().text()).toBe(201);
+  const reviewId = ((await review.json()) as { id: string }).id;
+  const signedId = await doc('ערבות סופית');
+  const evidence = await request(
+    `/guarantees/${id}/issuance-evidence`,
+    {
+      version,
+      documentId: signedId,
+      reviewId,
+      verified: true,
+      reference: 'SIGNED-TEST',
+      reason: 'Externally signed document checked',
+    },
+    operator,
+  );
+  expect(evidence.status, await evidence.clone().text()).toBe(201);
+  return { draftId, reviewId, signedId, version };
+}
+const input = {
+  companyId: 'c',
+  facilityId: 'f',
+  beneficiaryId: 'b',
+  type: 'performance',
+  principalMinor: 100000,
+  startsOn: '2026-10-04',
+  endsOn: '2027-10-04',
+  releaseOn: '2027-10-04',
+  claimDays: 0,
+  fronterId: null,
+  contractNumber: 'API-TEST',
+  folderUrl: '',
+  crmReference: '',
+  notes: '',
+};
+describe('Authenticated application integration', () => {
+  it('requires independent wording review, current terms and signed evidence before issuance', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver'),
+      admin = await login('admin');
+    const { id } = (await (await request('/guarantees', input, operator)).json()) as { id: string };
+    for (const [action, version, cookie] of [
+      ['approve', 1, approver],
+      ['payment', 2, operator],
+    ] as const)
+      expect(
+        (
+          await request(
+            `/guarantees/${id}/actions`,
+            { action, version, reason: 'Workflow test', reference: 'PAY-1' },
+            cookie,
+          )
+        ).status,
+      ).toBe(200);
+    expect(() => db.prepare("UPDATE requests SET status='active' WHERE id=?").run(id)).toThrow(
+      'ISSUANCE_DOCUMENTS_REQUIRED',
+    );
+    const evidence = await prepareExternalIssuance(id, operator, approver);
+    expect((await issuanceAlerts(env.DB, today())).filter((a) => a.entityId === id)).toHaveLength(
+      0,
+    );
+    const review = {
+      version: 3,
+      documentId: evidence.draftId,
+      decision: 'approved',
+      reference: 'REV-2',
+      reason: 'Independent review',
+    };
+    expect((await request(`/guarantees/${id}/wording-review`, review, admin)).status).toBe(403);
+    expect((await request(`/guarantees/${id}/wording-review`, review, operator)).status).toBe(403);
+    expect(
+      (await request(`/guarantees/${id}/wording-review`, { ...review, version: 2 }, approver))
+        .status,
+    ).toBe(409);
+    expect(() =>
+      db
+        .prepare("UPDATE requests SET status='active',principalMinor=principalMinor+1 WHERE id=?")
+        .run(id),
+    ).toThrow('ISSUANCE_DOCUMENTS_REQUIRED');
+    db.prepare("UPDATE requests SET contractNumber='CHANGED' WHERE id=?").run(id);
+    expect((await issuanceAlerts(env.DB, today())).find((a) => a.entityId === id)?.title).toBe(
+      'נדרש אישור נוסח עדכני',
+    );
+    expect(
+      db.prepare('SELECT wordingApproved FROM issuance_readiness WHERE requestId=?').get(id)
+        ?.wordingApproved,
+    ).toBe(0);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          { action: 'issue', version: 3, reason: 'External issue', reference: 'ISS-1' },
+          operator,
+        )
+      ).status,
+    ).toBe(422);
+    expect(() =>
+      db
+        .prepare("UPDATE wording_reviews SET decision='rejected' WHERE id=?")
+        .run(evidence.reviewId),
+    ).toThrow('IMMUTABLE_AUDIT');
+    expect(() => db.prepare('DELETE FROM issuance_evidence WHERE requestId=?').run(id)).toThrow(
+      'IMMUTABLE_AUDIT',
+    );
+    expect(db.prepare('SELECT COUNT(*) n FROM guarantees WHERE requestId=?').get(id)?.n).toBe(0);
+  });
+  it('invalidates approval for a newer draft, rejects self review and verifies the signed document belongs to this guarantee', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver'),
+      manager = await login('manager');
+    const { id } = (await (await request('/guarantees', input, operator)).json()) as { id: string };
+    for (const [action, version, cookie] of [
+      ['approve', 1, approver],
+      ['payment', 2, operator],
+    ] as const)
+      expect(
+        (
+          await request(
+            `/guarantees/${id}/actions`,
+            { action, version, reason: 'Workflow test', reference: 'PAY-1' },
+            cookie,
+          )
+        ).status,
+      ).toBe(200);
+    const previous = await prepareExternalIssuance(id, operator, approver);
+    const draft = await request(
+      '/documents',
+      {
+        entityId: id,
+        entityType: 'guarantee',
+        kind: 'נוסח ערבות',
+        name: 'נוסח ערבות',
+        version: 2,
+        url: 'https://example.test/draft2',
+        notes: '',
+      },
+      approver,
+    );
+    const { id: documentId } = (await draft.json()) as { id: string };
+    expect(
+      db.prepare('SELECT wordingApproved FROM issuance_readiness WHERE requestId=?').get(id)
+        ?.wordingApproved,
+    ).toBe(0);
+    const review = {
+      version: 3,
+      documentId,
+      decision: 'approved',
+      reference: 'REV-2',
+      reason: 'Checked draft two',
+    };
+    expect((await request(`/guarantees/${id}/wording-review`, review, approver)).status).toBe(403);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/wording-review`,
+          { ...review, documentId: previous.draftId },
+          manager,
+        )
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/wording-review`,
+          { ...review, decision: 'rejected' },
+          manager,
+        )
+      ).status,
+    ).toBe(201);
+    expect(
+      db.prepare('SELECT wordingApproved FROM issuance_readiness WHERE requestId=?').get(id)
+        ?.wordingApproved,
+    ).toBe(0);
+    const approved = await request(`/guarantees/${id}/wording-review`, review, manager);
+    const { id: reviewId } = (await approved.json()) as { id: string };
+    const proof = {
+      version: 3,
+      reviewId,
+      documentId: previous.signedId,
+      verified: true,
+      reference: 'SIG-2',
+      reason: 'Signed final checked',
+    };
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/issuance-evidence`,
+          { ...proof, verified: false },
+          operator,
+        )
+      ).status,
+    ).toBe(422);
+    expect(
+      (await request(`/guarantees/${id}/issuance-evidence`, { ...proof, documentId }, operator))
+        .status,
+    ).toBe(422);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/issuance-evidence`,
+          { ...proof, reviewId: previous.reviewId },
+          operator,
+        )
+      ).status,
+    ).toBe(422);
+    const other = (await (await request('/guarantees', input, operator)).json()) as { id: string };
+    const foreignDoc = (await (
+      await request(
+        '/documents',
+        {
+          entityType: 'guarantee',
+          entityId: other.id,
+          kind: 'ערבות סופית',
+          name: 'Other final',
+          version: 1,
+          url: 'https://example.test/other',
+          notes: '',
+        },
+        operator,
+      )
+    ).json()) as { id: string };
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/issuance-evidence`,
+          { ...proof, documentId: foreignDoc.id },
+          operator,
+        )
+      ).status,
+    ).toBe(422);
+    db.exec(
+      "CREATE TRIGGER fail_evidence_audit BEFORE INSERT ON events WHEN NEW.action='אימות מסמך חתום חיצוני' BEGIN SELECT RAISE(ABORT,'TEST_AUDIT_FAILURE'); END",
+    );
+    expect((await request(`/guarantees/${id}/issuance-evidence`, proof, operator)).status).toBe(
+      500,
+    );
+    expect(
+      db.prepare('SELECT COUNT(*) n FROM issuance_evidence WHERE reviewId=?').get(reviewId)?.n,
+    ).toBe(0);
+    db.exec('DROP TRIGGER fail_evidence_audit');
+    expect((await request(`/guarantees/${id}/issuance-evidence`, proof, operator)).status).toBe(
+      201,
+    );
+    const finalVersion = (await (
+      await request(
+        '/documents',
+        {
+          entityType: 'guarantee',
+          entityId: id,
+          kind: 'ערבות סופית',
+          name: 'ערבות סופית',
+          version: 2,
+          url: 'https://example.test/final2',
+          notes: 'Replacement signed file',
+        },
+        operator,
+      )
+    ).json()) as { id: string };
+    expect(
+      db.prepare('SELECT evidenceId FROM issuance_readiness WHERE requestId=?').get(id)?.evidenceId,
+    ).toBeNull();
+    expect((await request(`/guarantees/${id}/issuance-evidence`, proof, operator)).status).toBe(
+      422,
+    );
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/issuance-evidence`,
+          { ...proof, documentId: finalVersion.id },
+          operator,
+        )
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          { action: 'issue', version: 3, reason: 'External issue', reference: 'ISS-2' },
+          operator,
+        )
+      ).status,
+    ).toBe(200);
+  });
+  const agentInput = {
+    name: 'Test referral partner',
+    registration: 'PARTNER-TEST',
+    email: '',
+    phone: '',
+    agreementUrl: 'https://example.test/agreement',
+    startsOn: '2020-01-01',
+    endsOn: '',
+    initialRateBps: 700,
+    renewalRateBps: 350,
+    renewalMonths: 24,
+    notes: '',
+    active: true,
+  };
+  const referralInput = {
+    kind: 'initial',
+    referredOn: '2026-10-04',
+    consentReference: 'Customer written consent',
+    recognitionReference: 'Recognition of introduced client',
+  };
+  async function issueForAgent(operator: string, approver: string) {
+    const created = await request('/guarantees', input, operator);
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    for (const [action, version, cookie] of [
+      ['approve', 1, approver],
+      ['payment', 2, operator],
+      ['issue', 3, operator],
+    ] as const) {
+      if (action === 'issue') await prepareExternalIssuance(id, operator, approver);
+      const response = await request(
+        `/guarantees/${id}/actions`,
+        { action, version, reason: 'Agent test lifecycle', reference: 'PAYMENT-TEST' },
+        cookie,
+      );
+      expect(response.status).toBe(200);
+    }
+    return id;
+  }
+  it('snapshots agent terms, requires independent approval and blocks duplicate receipts and payments', async () => {
+    const operator = await login('operator'),
+      manager = await login('manager'),
+      approver = await login('approver'),
+      viewer = await login('viewer');
+    expect((await request('/agents', agentInput, operator)).status).toBe(403);
+    const created = await request('/agents', agentInput, manager);
+    expect(created.status).toBe(201);
+    const agentId = ((await created.json()) as { id: string }).id;
+    const id = await issueForAgent(operator, approver);
+    const referral = await request(
+      `/guarantees/${id}/referrals`,
+      { ...referralInput, agentId },
+      operator,
+    );
+    expect(referral.status).toBe(201);
+    const referralId = ((await referral.json()) as { id: string }).id;
+    expect(
+      (await request(`/guarantees/${id}/referrals`, { ...referralInput, agentId }, operator))
+        .status,
+    ).toBe(409);
+    const collection = {
+      collectedOn: '2026-10-05',
+      reference: 'RCPT-001',
+      baseMinor: 2000000,
+      vatBps: 1800,
+      reason: 'Collected guarantee fee only',
+      guaranteeFeeOnly: true,
+    };
+    expect(
+      (await request(`/referrals/${referralId}/collections`, collection, operator)).status,
+    ).toBe(422);
+    expect(
+      (
+        await request(
+          `/referrals/${referralId}/review`,
+          { version: 1, decision: 'approved', reason: 'Verified written referral' },
+          manager,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await request(
+          `/agents/${agentId}`,
+          { ...agentInput, initialRateBps: 900, version: 1, reason: 'New agreement terms' },
+          manager,
+        )
+      ).status,
+    ).toBe(200);
+    expect((await request(`/referrals/${referralId}/collections`, collection, viewer)).status).toBe(
+      403,
+    );
+    const posted = await request(`/referrals/${referralId}/collections`, collection, operator);
+    expect(posted.status).toBe(201);
+    const entryId = ((await posted.json()) as { id: string }).id;
+    const entry = db.prepare('SELECT * FROM agent_commissions WHERE id=?').get(entryId)!;
+    expect(entry.rateBps).toBe(700);
+    expect(entry.commissionMinor).toBe(140000);
+    expect(entry.totalMinor).toBe(165200);
+    expect(entry.dueOn).toBe('2027-01-30');
+    expect(
+      (await request(`/referrals/${referralId}/collections`, collection, operator)).status,
+    ).toBe(409);
+    const payment = {
+      paidOn: '2026-10-05',
+      paymentReference: 'TRANSFER-001',
+      invoiceUrl: 'https://example.test/invoice',
+      taxCertificateUrl: 'https://example.test/tax',
+      reason: 'Documents checked',
+    };
+    expect((await request(`/commissions/${entryId}/payment`, payment, operator)).status).toBe(403);
+    expect((await request(`/commissions/${entryId}/payment`, payment, manager)).status).toBe(200);
+    expect((await request(`/commissions/${entryId}/payment`, payment, manager)).status).toBe(409);
+    const report = (await (
+      await request('/commissions?quarter=2026-Q4', undefined, viewer)
+    ).json()) as { summary: { unpaidMinor: number; total: number } };
+    expect(report.summary).toMatchObject({ unpaidMinor: 0, total: 1 });
+    expect(() =>
+      db.prepare('UPDATE agent_commissions SET baseMinor=1 WHERE id=?').run(entryId),
+    ).toThrow('IMMUTABLE');
+    expect(() => db.prepare('DELETE FROM agent_payments WHERE entryId=?').run(entryId)).toThrow(
+      'RETENTION',
+    );
+  }, 30000);
+  it('requires another approver and refunds cumulative rounded cents without exceeding the original receipt', async () => {
+    const manager = await login('manager'),
+      approver = await login('approver');
+    const { id: agentId } = (await (await request('/agents', agentInput, manager)).json()) as {
+      id: string;
+    };
+    const id = await issueForAgent(manager, approver);
+    const { id: referralId } = (await (
+      await request(`/guarantees/${id}/referrals`, { ...referralInput, agentId }, manager)
+    ).json()) as { id: string };
+    const review = { version: 1, decision: 'approved', reason: 'Reviewed agreement' };
+    expect((await request(`/referrals/${referralId}/review`, review, manager)).status).toBe(403);
+    expect((await request(`/referrals/${referralId}/review`, review, approver)).status).toBe(200);
+    const collection = {
+      collectedOn: '2026-10-05',
+      reference: 'SMALL-001',
+      baseMinor: 17,
+      vatBps: 1800,
+      reason: 'Rounding test',
+      guaranteeFeeOnly: true,
+    };
+    const { id: originalEntryId } = (await (
+      await request(`/referrals/${referralId}/collections`, collection, manager)
+    ).json()) as { id: string };
+    const pay = {
+      paidOn: '2026-10-05',
+      paymentReference: 'SAME-USER',
+      invoiceUrl: 'https://example.test/invoice',
+      taxCertificateUrl: 'https://example.test/tax',
+      reason: 'Separation check',
+    };
+    expect((await request(`/commissions/${originalEntryId}/payment`, pay, manager)).status).toBe(
+      403,
+    );
+    for (const [reference, baseMinor] of [
+      ['REFUND-1', 8],
+      ['REFUND-2', 9],
+    ] as const) {
+      expect(
+        (
+          await request(
+            `/referrals/${referralId}/collections`,
+            { ...collection, reference, baseMinor, originalEntryId },
+            manager,
+          )
+        ).status,
+      ).toBe(201);
+    }
+    expect(
+      db
+        .prepare(
+          'SELECT SUM(baseMinor) base,SUM(commissionMinor) commission,SUM(vatMinor) vat FROM agent_commissions',
+        )
+        .get(),
+    ).toMatchObject({ base: 0, commission: 0, vat: 0 });
+    expect(
+      (
+        await request(
+          `/referrals/${referralId}/collections`,
+          { ...collection, reference: 'TOO-MUCH', baseMinor: 1, originalEntryId },
+          manager,
+        )
+      ).status,
+    ).toBe(422);
+  }, 30000);
+  it('retains renewal rights after termination but enforces original client, beneficiary and two-year window', async () => {
+    const manager = await login('manager'),
+      operator = await login('operator'),
+      approver = await login('approver');
+    const { id: agentId } = (await (await request('/agents', agentInput, manager)).json()) as {
+      id: string;
+    };
+    const first = await issueForAgent(operator, approver);
+    const { id: referralId } = (await (
+      await request(`/guarantees/${first}/referrals`, { ...referralInput, agentId }, operator)
+    ).json()) as { id: string };
+    await request(
+      `/referrals/${referralId}/review`,
+      { version: 1, decision: 'approved', reason: 'Approved referral' },
+      manager,
+    );
+    await request(
+      `/agents/${agentId}`,
+      {
+        ...agentInput,
+        active: false,
+        endsOn: '2026-10-04',
+        renewalRateBps: 500,
+        version: 1,
+        reason: 'Contract terminated',
+      },
+      manager,
+    );
+    const second = await issueForAgent(operator, approver);
+    expect(
+      (
+        await request(
+          `/guarantees/${second}/referrals`,
+          { ...referralInput, agentId, referredOn: '2026-10-05' },
+          operator,
+        )
+      ).status,
+    ).toBe(422);
+    const renewal = await request(
+      `/guarantees/${second}/referrals`,
+      {
+        ...referralInput,
+        agentId,
+        referredOn: '2026-10-05',
+        kind: 'renewal',
+        originalRequestId: first,
+      },
+      operator,
+    );
+    expect(renewal.status).toBe(201);
+    const stored = db.prepare('SELECT * FROM agent_referrals WHERE requestId=?').get(second)!;
+    expect(stored.rateBps).toBe(350);
+    const third = await issueForAgent(operator, approver);
+    db.exec(
+      "INSERT INTO beneficiaries(id,name,kind) VALUES('b-other','Other beneficiary','private')",
+    );
+    db.prepare('UPDATE requests SET beneficiaryId=? WHERE id=?').run('b-other', third);
+    expect(
+      (
+        await request(
+          `/guarantees/${third}/referrals`,
+          { ...referralInput, agentId, kind: 'renewal', originalRequestId: first },
+          operator,
+        )
+      ).status,
+    ).toBe(422);
+  }, 30000);
+  it('exports every matching commission, restricts export permissions and audits the export', async () => {
+    const manager = await login('manager'),
+      operator = await login('operator'),
+      approver = await login('approver'),
+      viewer = await login('viewer');
+    const { id: agentId } = (await (await request('/agents', agentInput, manager)).json()) as {
+      id: string;
+    };
+    const id = await issueForAgent(operator, approver);
+    const { id: referralId } = (await (
+      await request(`/guarantees/${id}/referrals`, { ...referralInput, agentId }, operator)
+    ).json()) as { id: string };
+    await request(
+      `/referrals/${referralId}/review`,
+      { version: 1, decision: 'approved', reason: 'Verified source' },
+      manager,
+    );
+    for (let i = 0; i < 51; i++) {
+      const response = await request(
+        `/referrals/${referralId}/collections`,
+        {
+          collectedOn: '2026-10-05',
+          reference: `EXPORT-${i}`,
+          baseMinor: 10000,
+          vatBps: 1800,
+          reason: 'Collected guarantee fee',
+          guaranteeFeeOnly: true,
+        },
+        operator,
+      );
+      expect(response.status).toBe(201);
+    }
+    expect((await request('/commissions?export=true', undefined, viewer)).status).toBe(403);
+    const page = (await (await request('/commissions', undefined, viewer)).json()) as {
+      items: unknown[];
+      summary: { total: number };
+    };
+    expect(page.items).toHaveLength(50);
+    expect(page.summary.total).toBe(51);
+    const exported = (await (
+      await request(
+        `/commissions?export=true&quarter=2026-Q4&agentId=${agentId}&unpaid=true`,
+        undefined,
+        manager,
+      )
+    ).json()) as { items: { principalMinor: number; number: string }[] };
+    expect(exported.items).toHaveLength(51);
+    expect(exported.items[0]).toMatchObject({ principalMinor: 100000, number: 'BG-000001' });
+    expect(
+      await (await request('/commissions?export=true&quarter=2026-Q3', undefined, manager)).json(),
+    ).toEqual({ items: [] });
+    expect(
+      db.prepare("SELECT COUNT(*) n FROM events WHERE action='ייצוא התחשבנות סוכנים'").get()?.n,
+    ).toBe(2);
+  }, 30000);
+  it('rejects a renewal on the expiry date of the original contractual window', async () => {
+    const manager = await login('manager'),
+      operator = await login('operator'),
+      approver = await login('approver');
+    const { id: agentId } = (await (await request('/agents', agentInput, manager)).json()) as {
+      id: string;
+    };
+    db.exec(
+      "INSERT INTO requests(id,facilityId,companyId,beneficiaryId,type,status,principalMinor,indexedMinor,startsOn,endsOn,releaseOn,pricing,createdBy) VALUES('historic','f','c','b','performance','active',1,1,'2024-10-01','2027-10-01','2027-10-01','{}','operator');INSERT INTO guarantees(requestId,issuedAt) VALUES('historic','2024-10-01T00:00:00.000Z');",
+    );
+    const { id: referralId } = (await (
+      await request(
+        '/guarantees/historic/referrals',
+        { ...referralInput, referredOn: '2024-09-30', agentId },
+        operator,
+      )
+    ).json()) as { id: string };
+    expect(
+      (
+        await request(
+          `/referrals/${referralId}/review`,
+          { version: 1, decision: 'approved', reason: 'Verified historic source' },
+          manager,
+        )
+      ).status,
+    ).toBe(200);
+    const id = await issueForAgent(operator, approver);
+    const referral = { ...referralInput, agentId, kind: 'renewal', originalRequestId: 'historic' };
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/referrals`,
+          { ...referral, referredOn: '2026-10-01' },
+          operator,
+        )
+      ).status,
+    ).toBe(422);
+    const accepted = await request(
+      `/guarantees/${id}/referrals`,
+      { ...referral, referredOn: '2026-09-30' },
+      operator,
+    );
+    expect(accepted.status).toBe(201);
+    const { id: renewalId } = (await accepted.json()) as { id: string };
+    await request(
+      `/referrals/${renewalId}/review`,
+      { version: 1, decision: 'approved', reason: 'Verified referral' },
+      manager,
+    );
+    expect(
+      (
+        await request(
+          `/referrals/${renewalId}/collections`,
+          {
+            collectedOn: '2026-10-05',
+            reference: 'LATE-ISSUE',
+            baseMinor: 10000,
+            vatBps: 1800,
+            reason: 'Issued after expiry',
+            guaranteeFeeOnly: true,
+          },
+          operator,
+        )
+      ).status,
+    ).toBe(422);
+  }, 30000);
+  it('paginates audit history beyond 200 records and restricts the global log', async () => {
+    const viewer = await login('viewer'),
+      manager = await login('manager');
+    for (let i = 0; i < 205; i++)
+      db.prepare(
+        'INSERT INTO events(id,entityType,entityId,actor,action,reason) VALUES(?,?,?,?,?,?)',
+      ).run(
+        `history-${String(i).padStart(3, '0')}`,
+        'facility',
+        'f',
+        'manager',
+        'History check',
+        'Auditable change',
+      );
+    expect((await request('/history', undefined, viewer)).status).toBe(403);
+    const first = (await (
+      await request('/history?entityType=facility&entityId=f&page=1', undefined, viewer)
+    ).json()) as { items: { id: string }[]; total: number };
+    const last = (await (
+      await request('/history?entityType=facility&entityId=f&page=5', undefined, viewer)
+    ).json()) as { items: { id: string }[]; total: number };
+    expect(first.total).toBe(205);
+    expect(first.items).toHaveLength(50);
+    expect(last.items).toHaveLength(5);
+    expect(first.items.map((x) => x.id)).not.toContain(last.items[0].id);
+    expect((await request('/history?search=History', undefined, manager)).status).toBe(200);
+  }, 20000);
+  it('retains weighted indexation atomically when the principal changes and rejects stale amendments', async () => {
+    const operator = await login('operator'),
+      manager = await login('manager'),
+      approver = await login('approver');
+    const { id } = (await (await request('/guarantees', input, operator)).json()) as { id: string };
+    for (const [valueId, period, value] of [
+      ['base', '2026-07', 100],
+      ['current', '2026-08', 110],
+    ]) {
+      db.prepare(
+        "INSERT INTO index_values(id,seriesCode,period,base,value,fetchedAt,sourceUrl) VALUES(?,'120010',?,'2024',?,'2026-10-05','https://api.cbs.gov.il/')",
+      ).run(valueId, period, value);
+    }
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/indexation`,
+          {
+            version: 1,
+            reason: 'contract indexation',
+            components: [{ weightBps: 10000, baseValueId: 'base' }],
+          },
+          manager,
+        )
+      ).status,
+    ).toBe(200);
+    for (const [action, version, cookie] of [
+      ['approve', 2, approver],
+      ['payment', 3, operator],
+      ['issue', 4, operator],
+    ] as const) {
+      if (action === 'issue') await prepareExternalIssuance(id, operator, approver);
+      expect(
+        (
+          await request(
+            `/guarantees/${id}/actions`,
+            { action, version, reason: 'approved workflow', reference: 'payment-123' },
+            cookie,
+          )
+        ).status,
+      ).toBe(200);
+    }
+    const originalPricing = db.prepare('SELECT pricing FROM requests WHERE id=?').get(id)?.pricing;
+    const change = {
+      version: 5,
+      action: 'amend',
+      principalMinor: 200000,
+      reason: 'increased contract amount',
+    };
+    expect((await request(`/guarantees/${id}/actions`, change, manager)).status).toBe(200);
+    expect(
+      db.prepare('SELECT principalMinor,indexedMinor,pricing FROM requests WHERE id=?').get(id),
+    ).toEqual({ principalMinor: 200000, indexedMinor: 220000, pricing: originalPricing });
+    expect(
+      db.prepare('SELECT activeMinor FROM facility_balances WHERE id=?').get('f')?.activeMinor,
+    ).toBe(200000);
+    expect(
+      db
+        .prepare(
+          'SELECT COUNT(*) n FROM index_calculations WHERE requestId=? AND principalMinor=200000',
+        )
+        .get(id)?.n,
+    ).toBe(1);
+    expect((await request(`/guarantees/${id}/actions`, change, manager)).status).toBe(409);
+    expect(
+      db.prepare('SELECT COUNT(*) n FROM index_calculations WHERE requestId=?').get(id)?.n,
+    ).toBe(2);
+    const audit = db
+      .prepare("SELECT afterJson FROM events WHERE entityId=? AND action='אישור הבקשה'")
+      .get(id);
+    expect(JSON.parse(String(audit?.afterJson)).approvedBy).toBe('approver');
+  }, 20000);
+
+  it('stores document notes and uploader names for both entity types without overwriting versions', async () => {
+    const cookie = await login('operator');
+    const { id } = (await (await request('/guarantees', input, cookie)).json()) as { id: string };
+    for (const [entityType, entityId, path] of [
+      ['facility', 'f', '/facilities/f'],
+      ['guarantee', id, `/guarantees/${id}`],
+    ]) {
+      const document = {
+        entityType,
+        entityId,
+        name: 'Approved wording',
+        kind: 'טיוטת ערבות',
+        url: 'https://example.test/file',
+        version: 1,
+        notes: 'Reviewed source',
+      };
+      expect((await request('/documents', document, cookie)).status).toBe(201);
+      const response = (await (await request(path, undefined, cookie)).json()) as {
+        documents: { notes: string; actor: string }[];
+      };
+      expect(response.documents[0]).toMatchObject({ notes: 'Reviewed source', actor: 'operator' });
+      expect(
+        (await request('/documents', { ...document, notes: 'Overwrite' }, cookie)).status,
+      ).toBe(409);
+    }
+    expect(() => db.exec("UPDATE documents SET notes='changed'")).toThrow(
+      'IMMUTABLE_DOCUMENT_VERSION',
+    );
+  });
+
+  it('requires a real open alert and a reason, saves its snapshot and resolves it once', async () => {
+    const cookie = await login('operator');
+    const { id } = (await (await request('/guarantees', input, cookie)).json()) as { id: string };
+    const alertId = `approval:${id}:1`;
+    expect(
+      (await request('/alerts/resolve', { id: 'nonexistent', reason: 'handled' }, cookie)).status,
+    ).toBe(409);
+    expect((await request('/alerts/resolve', { id: alertId, reason: '   ' }, cookie)).status).toBe(
+      422,
+    );
+    expect(
+      (await request('/alerts/resolve', { id: alertId, reason: 'Reviewed by operations' }, cookie))
+        .status,
+    ).toBe(200);
+    expect(
+      (await request('/alerts/resolve', { id: alertId, reason: 'duplicate' }, cookie)).status,
+    ).toBe(409);
+    const archived = (await (await request('/alerts/resolved', undefined, cookie)).json()) as {
+      items: { reason: string; snapshotJson: string }[];
+    };
+    expect(archived.items[0].reason).toBe('Reviewed by operations');
+    expect(JSON.parse(archived.items[0].snapshotJson).entityId).toBe(id);
+    expect(db.prepare("SELECT COUNT(*) n FROM events WHERE entityType='alert'").get()?.n).toBe(1);
+    expect(() => db.exec('DELETE FROM alert_resolutions')).toThrow('IMMUTABLE_AUDIT');
+  });
+
+  it('does not revoke a user session when an administrator submits a stale edit', async () => {
+    const admin = await login('admin'),
+      operator = await login('operator');
+    db.exec("UPDATE users SET version=2 WHERE id='operator'");
+    expect(
+      (
+        await request(
+          '/users/operator',
+          { name: 'Stale', role: 'viewer', active: true, version: 1, reason: 'stale edit' },
+          admin,
+        )
+      ).status,
+    ).toBe(409);
+    expect((await request('/bootstrap', undefined, operator)).status).toBe(200);
+    expect(db.prepare("SELECT COUNT(*) n FROM events WHERE entityId='operator'").get()?.n).toBe(0);
+  });
+
+  it('provides complete facility analytics even when the preview list is capped at 50 rows', async () => {
+    const manager = await login('manager');
+    const base = (
+      (await (await request('/bootstrap', undefined, manager)).json()) as {
+        facilities: Record<string, unknown>[];
+      }
+    ).facilities[0];
+    expect(
+      (await request('/facilities', { ...base, name: 'Second facility' }, manager)).status,
+    ).toBe(201);
+    const insert = db.prepare(
+      "INSERT INTO requests(id,facilityId,companyId,beneficiaryId,type,status,principalMinor,indexedMinor,startsOn,endsOn,releaseOn,pricing,createdBy) VALUES(?,'f','c','b','performance','active',100,110,'2026-10-04','2027-10-04','2027-10-04','{}','operator')",
+    );
+    for (let i = 0; i < 51; i++) insert.run(`row-${i}`);
+    const detail = (await (await request('/facilities/f', undefined, manager)).json()) as {
+      guarantees: unknown[];
+      analytics: { activeMinor: number; durationYears: number; runoff: unknown[] };
+    };
+    expect(detail.guarantees).toHaveLength(50);
+    expect(detail.analytics.activeMinor).toBe(5100);
+    expect(detail.analytics.durationYears).toBeGreaterThan(0);
+    expect(detail.analytics.runoff).toHaveLength(8);
+  });
+
+  it('binds the signed production Access identity to the application account', async () => {
+    const cookie = await login('operator');
+    env.ENVIRONMENT = 'production';
+    expect((await request('/bootstrap', undefined, cookie)).status).toBe(503);
+    env.ACCESS_TEAM_DOMAIN = 'access.example.test';
+    env.ACCESS_AUD = 'bonus-test';
+    const keys = await generateKeyPair('RS256'),
+      jwk = await exportJWK(keys.publicKey);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ keys: [{ ...jwk, kid: 'test', alg: 'RS256' }] })),
+    );
+    const signed = async (email: string) =>
+      new SignJWT({ email })
+        .setProtectedHeader({ alg: 'RS256', kid: 'test' })
+        .setIssuer('https://access.example.test')
+        .setAudience('bonus-test')
+        .setExpirationTime('5m')
+        .sign(keys.privateKey);
+    const call = async (jwt: string, body?: unknown) =>
+      app.request(
+        `http://localhost/api${body ? '/auth/login' : '/bootstrap'}`,
+        {
+          method: body ? 'POST' : 'GET',
+          headers: {
+            Origin: 'http://localhost',
+            Cookie: cookie,
+            'Content-Type': 'application/json',
+            'Cf-Access-Jwt-Assertion': jwt,
+          },
+          body: body ? JSON.stringify(body) : undefined,
+        },
+        env,
+      );
+    expect((await call('invalid')).status).toBe(401);
+    const wrong = await signed('manager@example.test');
+    expect((await call(wrong)).status).toBe(403);
+    expect(
+      (await call(wrong, { email: 'operator@example.test', password: testPassword })).status,
+    ).toBe(401);
+    expect((await call(await signed('operator@example.test'))).status).toBe(200);
+  }, 20000);
+  it('lets viewers read operational data but denies edits and security logs', async () => {
+    const cookie = await login('viewer');
+    expect((await request('/bootstrap', undefined, cookie)).status).toBe(200);
+    expect((await request('/facilities/f', undefined, cookie)).status).toBe(200);
+    expect((await request('/security-log', undefined, cookie)).status).toBe(403);
+    expect((await request('/companies/c', { name: 'Unauthorized' }, cookie)).status).toBe(403);
+  });
+  it('updates directory records, prevents hierarchy cycles and blocks inactive parties', async () => {
+    const cookie = await login('operator');
+    const company = {
+      name: 'Updated company',
+      registration: '123456789',
+      groupName: 'Group',
+      industry: 'build',
+      parentId: null,
+      active: false,
+      version: 1,
+      reason: 'suspended company',
+    };
+    expect((await request('/companies/c', { ...company, parentId: 'c' }, cookie)).status).toBe(422);
+    expect((await request('/companies/c', company, cookie)).status).toBe(200);
+    expect((await request('/companies/c', company, cookie)).status).toBe(409);
+    expect((await request('/guarantees', input, cookie)).status).toBe(422);
+  });
+  it('keeps exports consistent with filtered lists and produces an escaped fee annex', async () => {
+    const cookie = await login('operator');
+    const { id } = (await (await request('/guarantees', input, cookie)).json()) as { id: string };
+    expect(await (await request('/export?status=active', undefined, cookie)).json()).toEqual([]);
+    expect(
+      (await (
+        await request('/export?status=approval&amountFrom=999', undefined, cookie)
+      ).json()) as unknown[],
+    ).toHaveLength(1);
+    db.exec("UPDATE companies SET name='<script>alert(1)</script>' WHERE id='c'");
+    const html = await (
+      await request(`/guarantees/${id}/payment-notice`, undefined, cookie)
+    ).text();
+    expect(html).toContain('&lt;script&gt;');
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('נספח עמלות');
+  });
+  it('allows admin numbering settings and applies them only to new immutable numbers', async () => {
+    const cookie = await login('admin');
+    const prefixes = Object.fromEntries(
+      ['performance', 'tender', 'advance', 'quality', 'rent', 'workforce', 'tax', 'payment'].map(
+        (t) => [t, t === 'performance' ? '1' : 'BG'],
+      ),
+    );
+    expect(
+      (
+        await request(
+          '/settings/numbering',
+          { prefixes, digits: 3, version: 1, reason: 'approved numbering' },
+          cookie,
+        )
+      ).status,
+    ).toBe(200);
+    db.exec(
+      "INSERT INTO requests(id,facilityId,companyId,beneficiaryId,type,status,principalMinor,indexedMinor,startsOn,endsOn,releaseOn,pricing,createdBy) VALUES('num','f','c','b','performance','active',1,1,'2026-10-04','2027-10-04','2027-10-04','{}','operator');INSERT INTO guarantees(requestId) VALUES('num');",
+    );
+    expect(db.prepare('SELECT number FROM guarantees').get()?.number).toBe('1-001');
+    expect(() => db.exec("UPDATE guarantees SET number='changed'")).toThrow(
+      'IMMUTABLE_GUARANTEE_NUMBER',
+    );
+  });
+  it('AC03-05 persists 80/20 indexation, preserves capacity and retains prior values on sync failure', async () => {
+    const cookie = await login('manager');
+    const created = await request('/guarantees', input, cookie),
+      { id } = (await created.json()) as { id: string };
+    for (const [valueId, code, period, value] of [
+      ['rb', '240010', '2026-07', 100],
+      ['rc', '240010', '2026-08', 110],
+      ['hb', '200010', '2026-07', 100],
+      ['hc', '200010', '2026-08', 105],
+    ])
+      db.prepare(
+        "INSERT INTO index_values(id,seriesCode,period,base,value,fetchedAt,sourceUrl) VALUES(?,?,?,'2024',?,'2026-10-04','https://api.cbs.gov.il/')",
+      ).run(valueId, code, period, value);
+    const res = await request(
+      `/guarantees/${id}/indexation`,
+      {
+        version: 1,
+        reason: 'contractual 80/20',
+        components: [
+          { weightBps: 8000, baseValueId: 'rb' },
+          { weightBps: 2000, baseValueId: 'hb' },
+        ],
+      },
+      cookie,
+    );
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(db.prepare('SELECT indexedMinor FROM requests').get()?.indexedMinor).toBe(109000);
+    expect(db.prepare('SELECT reservedMinor FROM facility_balances').get()?.reservedMinor).toBe(
+      100000,
+    );
+    expect(
+      JSON.parse(
+        String(db.prepare('SELECT componentsJson FROM index_calculations').get()?.componentsJson),
+      ),
+    ).toHaveLength(2);
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+    expect((await syncSeries(env.DB, '240010')).ok).toBe(false);
+    expect(db.prepare('SELECT COUNT(*) n FROM index_values').get()?.n).toBe(4);
+    expect(db.prepare('SELECT status FROM sync_runs').get()?.status).toBe('failed');
+  });
+  it('rejects a change of series base without overwriting the existing valuation', async () => {
+    const cookie = await login('manager');
+    const { id } = (await (await request('/guarantees', input, cookie)).json()) as { id: string };
+    db.exec(
+      "INSERT INTO index_values VALUES('old','240010','2025-01','2020',100,'2026-01-01','https://api.cbs.gov.il/');INSERT INTO index_values VALUES('new','240010','2026-08','2024',102,'2026-10-04','https://api.cbs.gov.il/');",
+    );
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/indexation`,
+          {
+            version: 1,
+            reason: 'base mismatch',
+            components: [{ weightBps: 10000, baseValueId: 'old' }],
+          },
+          cookie,
+        )
+      ).status,
+    ).toBe(422);
+    expect(db.prepare('SELECT indexedMinor FROM requests').get()?.indexedMinor).toBe(100000);
+  });
+  it('requires login even when LOCAL_DEMO is true and records denied requests', async () => {
+    expect((await request('/bootstrap')).status).toBe(401);
+    expect(
+      db.prepare("SELECT status FROM access_logs WHERE path='/api/bootstrap'").get()?.status,
+    ).toBe(401);
+  });
+  it('uses a private cookie, stores only its digest, and revokes on logout', async () => {
+    const response = await request('/auth/login', {
+      email: 'admin@example.test',
+      password: testPassword,
+    });
+    const cookie = response.headers.get('set-cookie')!;
+    expect(cookie).toContain('HttpOnly');
+    expect(cookie).toContain('SameSite=Strict');
+    expect(db.prepare('SELECT tokenHash FROM sessions').get()?.tokenHash).toBe(
+      tokenHash(cookie.split(';')[0].slice(14)),
+    );
+    expect((await request('/bootstrap', undefined, cookie)).status).toBe(200);
+    await request('/auth/logout', {}, cookie);
+    expect((await request('/bootstrap', undefined, cookie)).status).toBe(401);
+  });
+  it('blocks cross-origin writes and viewers cannot manage users', async () => {
+    const cookie = await login('viewer');
+    expect((await request('/users', undefined, cookie)).status).toBe(403);
+    expect((await request('/users', {}, cookie)).status).toBe(403);
+    expect((await request('/auth/logout', {}, cookie, 'https://attacker.test')).status).toBe(403);
+  });
+  it('locks after five failed passwords, including a later correct password', async () => {
+    for (let i = 0; i < 5; i++)
+      expect(
+        (await request('/auth/login', { email: 'operator@example.test', password: 'wrong' }))
+          .status,
+      ).toBe(401);
+    expect(
+      db.prepare("SELECT lockedAt FROM users WHERE id='operator'").get()?.lockedAt,
+    ).toBeTruthy();
+    expect(
+      (await request('/auth/login', { email: 'operator@example.test', password: testPassword }))
+        .status,
+    ).toBe(401);
+  }, 20000);
+  it('enforces session inactivity and 90-day account inactivity', async () => {
+    const cookie = await login('operator');
+    db.exec(`UPDATE sessions SET lastSeenAt=0`);
+    expect((await request('/bootstrap', undefined, cookie)).status).toBe(401);
+    db.exec("UPDATE users SET lastSeenAt='2000-01-01' WHERE id='operator'");
+    expect(
+      (await request('/auth/login', { email: 'operator@example.test', password: testPassword }))
+        .status,
+    ).toBe(401);
+  });
+  it('creates users, requires password change, records reset without secrets', async () => {
+    const cookie = await login('admin');
+    const r = await request(
+      '/users',
+      {
+        name: 'New User',
+        email: 'new@example.test',
+        role: 'viewer',
+        password: testPassword,
+        reason: 'test onboarding',
+      },
+      cookie,
+    );
+    expect(r.status).toBe(201);
+    const loginResponse = await request('/auth/login', {
+      email: 'new@example.test',
+      password: testPassword,
+    });
+    expect(
+      ((await loginResponse.json()) as { mustChangePassword: boolean }).mustChangePassword,
+    ).toBe(true);
+    expect(
+      (await request('/bootstrap', undefined, loginResponse.headers.get('set-cookie')!)).status,
+    ).toBe(403);
+    expect(JSON.stringify(db.prepare('SELECT * FROM events').all())).not.toContain(testPassword);
+    expect(JSON.stringify(await (await request('/users', undefined, cookie)).json())).not.toContain(
+      'passwordHash',
+    );
+  });
+  it('reserves at creation, requires another approver, issues uniquely and releases atomically', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver'),
+      manager = await login('manager');
+    const response = await request('/guarantees', input, operator);
+    expect(response.status, await response.clone().text()).toBe(201);
+    const { id } = (await response.json()) as { id: string };
+    expect(db.prepare('SELECT reservedMinor FROM facility_balances').get()?.reservedMinor).toBe(
+      100000,
+    );
+    const action = (action: string, version: number, cookie: string) =>
+      request(
+        `/guarantees/${id}/actions`,
+        { action, version, reason: 'integration test', reference: 'PAYMENT-001' },
+        cookie,
+      );
+    expect((await action('approve', 1, operator)).status).toBe(403);
+    expect((await action('approve', 1, approver)).status).toBe(200);
+    expect((await action('payment', 2, operator)).status).toBe(200);
+    expect((await action('issue', 3, operator)).status).toBe(422);
+    await prepareExternalIssuance(id, operator, approver);
+    expect((await action('issue', 3, operator)).status).toBe(200);
+    expect(db.prepare('SELECT number FROM guarantees').get()?.number).toBe('BG-000001');
+    expect((await action('issue', 3, operator)).status).toBe(409);
+    expect(db.prepare('SELECT activeMinor FROM facility_balances').get()?.activeMinor).toBe(100000);
+    expect((await action('return', 4, manager)).status).toBe(422);
+    expect(db.prepare('SELECT COUNT(*) n FROM release_authorizations').get()?.n).toBe(0);
+    db.prepare(
+      "UPDATE requests SET startsOn='2020-01-01',endsOn='2020-01-01',releaseOn='2020-01-31',claimDays=30 WHERE id=?",
+    ).run(id);
+    expect((await action('return', 4, operator)).status).toBe(403);
+    expect((await action('return', 4, manager)).status).toBe(200);
+    expect(db.prepare('SELECT actor,reference FROM release_authorizations').get()).toEqual({
+      actor: 'manager',
+      reference: 'PAYMENT-001',
+    });
+    expect(db.prepare('SELECT activeMinor,reservedMinor FROM facility_balances').get()).toEqual({
+      activeMinor: 0,
+      reservedMinor: 0,
+    });
+  });
+  it('rejects self approval also in development', async () => {
+    const cookie = await login('manager');
+    const response = await request('/guarantees', input, cookie);
+    const { id } = (await response.json()) as { id: string };
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          { action: 'approve', version: 1, reason: 'self approval' },
+          cookie,
+        )
+      ).status,
+    ).toBe(403);
+  });
+  it('filters and paginates facility utilization on the server with a matching audited export', async () => {
+    const operator = await login('operator'),
+      viewer = await login('viewer');
+    for (let i = 0; i < 21; i++)
+      db.prepare(
+        "INSERT INTO facilities(id,name,companyId,limitMinor,expiresOn,minMinor,maxMinor,maxDays,allowedTypes,annualRateBps,minFeeMinor,documentFeeMinor,vatBps) SELECT ?,? ,companyId,limitMinor,expiresOn,minMinor,maxMinor,maxDays,allowedTypes,annualRateBps,minFeeMinor,documentFeeMinor,vatBps FROM facilities WHERE id='f'",
+      ).run(`page-${i}`, `Paged ${String(i).padStart(2, '0')}`);
+    const rows = (await (
+      await request('/facilities?search=Paged&page=2&direction=desc', undefined, operator)
+    ).json()) as { items: { name: string }[]; total: number };
+    expect(rows.total).toBe(21);
+    expect(rows.items.map((x) => x.name)).toEqual(['Paged 00']);
+    const report = (await (
+      await request(
+        '/facilities?search=Paged&page=2&direction=desc&export=true',
+        undefined,
+        operator,
+      )
+    ).json()) as { items: { name: string }[] };
+    expect(report.items).toHaveLength(21);
+    expect(report.items[0].name).toBe('Paged 20');
+    expect(
+      db.prepare("SELECT COUNT(*) n FROM events WHERE action='ייצוא ניצולי מסגרות'").get()?.n,
+    ).toBe(1);
+    expect((await request('/facilities?export=true', undefined, viewer)).status).toBe(403);
+    expect((await request('/facilities?warning=95&danger=85', undefined, operator)).status).toBe(
+      422,
+    );
+    expect((await request('/guarantees', input, operator)).status).toBe(201);
+    const warned = (await (
+      await request('/facilities?risk=warning&warning=5&danger=20', undefined, operator)
+    ).json()) as { items: { id: string }[] };
+    expect(warned.items.map((x) => x.id)).toEqual(['f']);
+  });
+  it('snapshots the guarantor and group, restricts group override and raises a dated alert', async () => {
+    const operator = await login('operator'),
+      manager = await login('manager');
+    db.exec(
+      "INSERT INTO companies(id,name,registration,groupName,industry) VALUES('guarantor','Guarantor Ltd','111111111','Parent group','finance')",
+    );
+    expect(
+      (
+        await request(
+          '/guarantees',
+          { ...input, groupOverride: 'Another group', groupOverrideReason: 'Documented override' },
+          operator,
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await request('/guarantees', { ...input, guarantorId: 'missing' }, operator)).status,
+    ).toBe(422);
+    const response = await request(
+      '/guarantees',
+      {
+        ...input,
+        guarantorId: 'guarantor',
+        groupOverride: 'Deal group',
+        groupOverrideReason: 'Documented override',
+        alertOn: '2020-01-01',
+      },
+      manager,
+    );
+    expect(response.status).toBe(201);
+    const { id } = (await response.json()) as { id: string };
+    db.exec(
+      "UPDATE companies SET groupName='New group'; UPDATE companies SET name='Renamed',registration='222222222' WHERE id='guarantor'",
+    );
+    const detail = (await (await request(`/guarantees/${id}`, undefined, operator)).json()) as {
+      guarantee: { groupSnapshot: string; guarantorName: string; guarantorRegistration: string };
+    };
+    expect(detail.guarantee).toMatchObject({
+      groupSnapshot: 'Deal group',
+      guarantorName: 'Guarantor Ltd',
+      guarantorRegistration: '111111111',
+    });
+    const results = (await (
+      await request('/guarantees?groupName=Deal%20group', undefined, operator)
+    ).json()) as { total: number };
+    expect(results.total).toBe(1);
+    const portfolio = (await (await request('/portfolio', undefined, operator)).json()) as {
+      alerts: { id: string }[];
+    };
+    expect(portfolio.alerts.some((a) => a.id === `custom:${id}:2020-01-01`)).toBe(true);
+  });
+  it('archives fronters without breaking past guarantees and rejects stale directory edits', async () => {
+    const admin = await login('admin'),
+      operator = await login('operator');
+    const created = await request('/fronters', { name: 'Test issuing bank' }, admin);
+    const { id } = (await created.json()) as { id: string };
+    expect((await request('/guarantees', { ...input, fronterId: id }, operator)).status).toBe(201);
+    const edit = { name: 'Renamed bank', active: false, version: 1, reason: 'No new business' };
+    expect((await request(`/fronters/${id}`, edit, operator)).status).toBe(403);
+    expect((await request(`/fronters/${id}`, edit, admin)).status).toBe(200);
+    expect((await request(`/fronters/${id}`, { ...edit, active: true }, admin)).status).toBe(409);
+    expect((await request('/guarantees', { ...input, fronterId: id }, operator)).status).toBe(422);
+    expect(db.prepare('SELECT COUNT(*) n FROM requests WHERE fronterId=?').get(id)?.n).toBe(1);
+    expect(() => db.prepare('DELETE FROM fronters WHERE id=?').run(id)).toThrow(
+      'BUSINESS_RECORD_RETENTION',
+    );
+  });
+  it('enforces the latest committee decision and renewed manager review of written restrictions', async () => {
+    const manager = await login('manager'),
+      operator = await login('operator'),
+      approver = await login('approver');
+    db.exec('UPDATE facilities SET committeeRequired=1');
+    expect((await request('/guarantees', input, operator)).status).toBe(422);
+    const decision = {
+      approver: 'Credit committee',
+      approvedOn: '2026-01-01',
+      limitMinor: 150000,
+      expiresOn: '2099-01-01',
+      restrictions: 'Verify collateral document',
+      url: 'https://example.test/committee',
+      reason: 'Signed decision',
+    };
+    const first = await request('/facilities/f/approvals', decision, manager);
+    expect(first.status).toBe(201);
+    const created = await request('/guarantees', input, operator);
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    expect((await request('/guarantees', input, operator)).status).toBe(422);
+    const act = (action: string, version: number, cookie: string, reference = 'REVIEW-1') =>
+      request(
+        `/guarantees/${id}/actions`,
+        { action, version, reference, reason: 'Committee requirements checked' },
+        cookie,
+      );
+    expect((await act('approve', 1, approver)).status).toBe(403);
+    expect((await act('approve', 1, manager, '')).status).toBe(422);
+    expect((await act('approve', 1, manager)).status).toBe(200);
+    expect((await act('payment', 2, operator)).status).toBe(200);
+    // A new decision must invalidate the previous restrictions review, even with identical text.
+    expect(
+      (await request('/facilities/f/approvals', { ...decision, approvedOn: '2026-01-02' }, manager))
+        .status,
+    ).toBe(201);
+    expect((await act('issue', 3, operator)).status).toBe(422);
+    expect((await act('reviewCommittee', 3, manager)).status).toBe(200);
+    await prepareExternalIssuance(id, operator, approver);
+    expect((await act('issue', 4, operator)).status).toBe(200);
+    const last = JSON.parse(
+      String(
+        db.prepare("SELECT afterJson FROM events WHERE entityId=? AND action='רישום הנפקה'").get(id)
+          ?.afterJson,
+      ),
+    );
+    expect(last.underwriting.checks.every((x: { pass: boolean }) => x.pass)).toBe(true);
+    expect(last.committeeReviewReference).toBe('REVIEW-1');
+    // A later expired decision replaces an older valid one; never silently fall back.
+    expect(
+      (
+        await request(
+          '/facilities/f/approvals',
+          { ...decision, approvedOn: '2026-01-03', expiresOn: '2026-01-04', limitMinor: 1000000 },
+          manager,
+        )
+      ).status,
+    ).toBe(201);
+    expect((await request('/guarantees', input, operator)).status).toBe(422);
+  });
+  it('keeps a claim reserved through its final claim day and requires an immutable manager authorization to release', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver'),
+      manager = await login('manager');
+    const id = await issueForAgent(operator, approver);
+    const action = (action: string, version: number, reference = 'CLAIM-SETTLED') =>
+      request(
+        `/guarantees/${id}/actions`,
+        { action, version, reference, reason: 'Claim settlement evidence' },
+        manager,
+      );
+    expect((await action('claim', 4)).status).toBe(200);
+    const yesterday = new Date(Date.parse(today()) - 86400000).toISOString().slice(0, 10);
+    db.prepare('UPDATE requests SET endsOn=?,releaseOn=?,claimDays=1 WHERE id=?').run(
+      yesterday,
+      yesterday,
+      id,
+    );
+    expect((await action('settleClaim', 5)).status).toBe(422);
+    expect(db.prepare('SELECT activeMinor FROM facility_balances').get()?.activeMinor).toBe(100000);
+    expect(() =>
+      db
+        .prepare("UPDATE requests SET status='returned',releasedAt=? WHERE id=?")
+        .run(new Date().toISOString(), id),
+    ).toThrow('RELEASE_AUTHORIZATION_REQUIRED');
+    expect(() => db.prepare("UPDATE requests SET status='cancelled' WHERE id=?").run(id)).toThrow(
+      'RELEASE_AUTHORIZATION_REQUIRED',
+    );
+    db.prepare('UPDATE requests SET claimDays=0 WHERE id=?').run(id);
+    expect((await action('settleClaim', 5, '')).status).toBe(422);
+    db.exec(
+      "CREATE TRIGGER test_failed_audit BEFORE INSERT ON events WHEN NEW.action='סגירת חילוט ושחרור מסגרת' BEGIN SELECT RAISE(ABORT,'test audit failure'); END",
+    );
+    expect((await action('settleClaim', 5)).status).toBe(500);
+    expect(db.prepare('SELECT COUNT(*) n FROM release_authorizations').get()?.n).toBe(0);
+    expect(db.prepare('SELECT activeMinor FROM facility_balances').get()?.activeMinor).toBe(100000);
+    db.exec('DROP TRIGGER test_failed_audit');
+    expect((await action('settleClaim', 5)).status).toBe(200);
+    expect(db.prepare('SELECT activeMinor FROM facility_balances').get()?.activeMinor).toBe(0);
+    expect((await action('settleClaim', 5)).status).toBe(409);
+    expect(() => db.exec('DELETE FROM release_authorizations')).toThrow('IMMUTABLE_AUDIT');
+    expect(() =>
+      db.prepare("UPDATE requests SET releasedAt=NULL,status='active' WHERE id=?").run(id),
+    ).toThrow('RELEASE_IS_FINAL');
+  });
+  it('edits a facility atomically and rejects stale changes without altering authorized companies', async () => {
+    const cookie = await login('manager');
+    const bootstrap = (await (await request('/bootstrap', undefined, cookie)).json()) as {
+      facilities: Record<string, unknown>[];
+    };
+    const changes = {
+      ...bootstrap.facilities[0],
+      name: 'Updated',
+      insuredMinor: 100,
+      underwritingNotes: 'conditions',
+      reason: 'approved change',
+    };
+    expect((await request('/facilities/f', changes, cookie)).status).toBe(200);
+    expect((await request('/facilities/f', { ...changes, name: 'Stale' }, cookie)).status).toBe(
+      409,
+    );
+    expect(db.prepare('SELECT name,version FROM facilities').get()).toEqual({
+      name: 'Updated',
+      version: 2,
+    });
+    expect(db.prepare('SELECT COUNT(*) n FROM facility_companies').get()?.n).toBe(1);
+  });
+});

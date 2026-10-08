@@ -1,0 +1,352 @@
+import { useQueryState } from '../lib/query-state';
+import { useState, type FormEvent } from 'react';
+import { Plus, Pencil, KeyRound } from 'lucide-react';
+import { roleLabels, type Bootstrap, type User } from '../../shared/domain';
+import { api, useApi } from '../lib/api';
+import { Modal, ErrorBox, Loading } from '../components/ui';
+import { Fronters, SecurityLog, Numbering } from './SystemRegisters';
+type Account = User & {
+  active: number;
+  lastSeenAt: string;
+  mustChangePassword: number;
+  failedAttempts: number;
+  lockedAt: string | null;
+  version: number;
+};
+export function Administration({
+  bootstrap,
+  onChanged,
+}: {
+  bootstrap: Bootstrap;
+  onChanged: () => void;
+}) {
+  const [revision, setRevision] = useState(0),
+    [editing, setEditing] = useState<Account | 'new'>(),
+    [tab, setTab] = useQueryState('settings.tab', 'users', [
+      'users',
+      'password',
+      'security',
+      'numbering',
+      'fronters',
+    ]);
+  const admin = bootstrap.user.role === 'admin';
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <div className="eyebrow">הגדרות</div>
+          <h1>ניהול המערכת</h1>
+        </div>
+      </div>
+      <div className="tabs">
+        {admin && (
+          <button
+            className={tab === 'numbering' ? 'active' : ''}
+            onClick={() => setTab('numbering')}
+          >
+            מספור ערבויות
+          </button>
+        )}
+        {admin && (
+          <>
+            <button
+              className={tab === 'fronters' ? 'active' : ''}
+              onClick={() => setTab('fronters')}
+            >
+              פרונטרים
+            </button>
+            <button
+              className={tab === 'security' ? 'active' : ''}
+              onClick={() => setTab('security')}
+            >
+              בקרת גישה
+            </button>
+          </>
+        )}
+        <button className={tab === 'users' ? 'active' : ''} onClick={() => setTab('users')}>
+          משתמשים והרשאות
+        </button>
+        <button className={tab === 'password' ? 'active' : ''} onClick={() => setTab('password')}>
+          הסיסמה שלי
+        </button>
+      </div>
+      {tab === 'numbering' && admin ? (
+        <Numbering />
+      ) : tab === 'fronters' && admin ? (
+        <Fronters bootstrap={bootstrap} onChanged={onChanged} />
+      ) : tab === 'security' && admin ? (
+        <SecurityLog />
+      ) : tab === 'password' ? (
+        <PasswordForm />
+      ) : admin ? (
+        <Users revision={revision} onEdit={setEditing} />
+      ) : (
+        <section className="panel">
+          <p className="form-note">
+            ניהול משתמשים זמין למנהל מערכת בלבד. התפקיד שלך: {roleLabels[bootstrap.user.role]}.
+          </p>
+        </section>
+      )}
+      {editing && (
+        <UserForm
+          account={editing}
+          onClose={() => setEditing(undefined)}
+          onSaved={() => {
+            setEditing(undefined);
+            setRevision((x) => x + 1);
+          }}
+        />
+      )}
+    </>
+  );
+}
+function Users({ revision, onEdit }: { revision: number; onEdit: (u: Account | 'new') => void }) {
+  const { data, error, loading } = useApi<Account[]>('/users', revision);
+  return (
+    <section className="panel">
+      <div className="section-head">
+        <div>
+          <h2>משתמשים</h2>
+          <p>חשבונות אישיים, תפקידים ובקרת גישה</p>
+        </div>
+        <button className="button primary" onClick={() => onEdit('new')}>
+          <Plus size={16} />
+          הוספת משתמש
+        </button>
+      </div>
+      <ErrorBox message={error} />
+      {loading ? (
+        <Loading />
+      ) : (
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                {['שם', 'דואר אלקטרוני', 'תפקיד', 'מצב', 'כניסה אחרונה', 'פעולות'].map((x) => (
+                  <th key={x}>{x}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {data?.map((u) => (
+                <tr key={u.id}>
+                  <td>{u.name}</td>
+                  <td dir="ltr">{u.email}</td>
+                  <td>{roleLabels[u.role]}</td>
+                  <td>
+                    {!u.active
+                      ? 'מושבת'
+                      : u.lockedAt
+                        ? 'נעול'
+                        : Date.parse(u.lastSeenAt) < Date.now() - 90 * 86400000
+                          ? 'נעול — חוסר פעילות'
+                          : u.mustChangePassword
+                            ? 'נדרשת החלפת סיסמה'
+                            : 'פעיל'}
+                  </td>
+                  <td>{new Date(u.lastSeenAt).toLocaleString('he-IL')}</td>
+                  <td>
+                    <button className="button secondary" onClick={() => onEdit(u)}>
+                      <Pencil size={14} />
+                      עריכה
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="form-note">
+        חשבון ננעל לאחר 5 ניסיונות כושלים או 90 יום ללא כניסה. שינוי הרשאות ואיפוס סיסמה מנתקים
+        חיבורים קיימים. כל שינוי נשמר ביומן הביקורת.
+      </p>
+    </section>
+  );
+}
+function UserForm({
+  account,
+  onClose,
+  onSaved,
+}: {
+  account: Account | 'new';
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const u = account === 'new' ? undefined : account;
+  const [name, setName] = useState(u?.name ?? ''),
+    [email, setEmail] = useState(u?.email ?? ''),
+    [role, setRole] = useState<User['role']>(u?.role ?? 'viewer'),
+    [active, setActive] = useState(u?.active !== 0),
+    [password, setPassword] = useState(''),
+    [reason, setReason] = useState(''),
+    [unlock, setUnlock] = useState(false),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState('');
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api(
+        u ? `/users/${u.id}` : '/users',
+        u
+          ? {
+              name,
+              role,
+              active,
+              version: u.version,
+              reason,
+              unlock,
+              ...(password ? { newPassword: password } : {}),
+            }
+          : { name, email, role, password, reason },
+      );
+      onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title={u ? 'עריכת משתמש' : 'הוספת משתמש'} onClose={onClose}>
+      <form onSubmit={submit} className="entity-form">
+        <div className="form-grid">
+          <label>
+            שם מלא
+            <input value={name} onChange={(e) => setName(e.target.value)} required minLength={2} />
+          </label>
+          <label>
+            דואר אלקטרוני
+            <input
+              dir="ltr"
+              type="email"
+              disabled={!!u}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            תפקיד
+            <select value={role} onChange={(e) => setRole(e.target.value as User['role'])}>
+              {Object.entries(roleLabels).map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {u ? 'איפוס סיסמה (רשות)' : 'סיסמה ראשונית'}
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required={!u}
+              minLength={12}
+              maxLength={128}
+            />
+          </label>
+          {u && (
+            <>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={active}
+                  onChange={(e) => setActive(e.target.checked)}
+                />
+                חשבון פעיל
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={unlock}
+                  onChange={(e) => setUnlock(e.target.checked)}
+                />
+                פתיחת נעילה לאחר בירור
+              </label>
+            </>
+          )}
+          <label className="span-2">
+            נימוק לשינוי
+            <textarea
+              required
+              minLength={3}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </label>
+        </div>
+        <p className="form-note">
+          למשתמש חדש או לאחר איפוס תידרש החלפת סיסמה בכניסה הבאה. מנהל מערכת מנהל חשבונות; אישור
+          עסקי ניתן לתפקידי מאשר ומנהל.
+        </p>
+        <ErrorBox message={error} />
+        <div className="modal-footer">
+          <button type="button" className="button secondary" onClick={onClose}>
+            ביטול
+          </button>
+          <button className="button primary" disabled={busy}>
+            {busy ? 'שומר…' : 'שמירה'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+function PasswordForm() {
+  const [currentPassword, setCurrent] = useState(''),
+    [newPassword, setNew] = useState(''),
+    [error, setError] = useState(''),
+    [busy, setBusy] = useState(false);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api('/auth/password', { currentPassword, newPassword });
+      window.dispatchEvent(new Event('session-expired'));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="panel">
+      <form className="password-form" onSubmit={submit}>
+        <h2>החלפת סיסמה</h2>
+        <label>
+          סיסמה נוכחית
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(e) => setCurrent(e.target.value)}
+            required
+          />
+        </label>
+        <label>
+          סיסמה חדשה
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNew(e.target.value)}
+            minLength={12}
+            maxLength={128}
+            required
+          />
+        </label>
+        <p>לפחות 12 תווים, אותיות וספרות. לאחר העדכון יהיה צורך להתחבר מחדש.</p>
+        <ErrorBox message={error} />
+        <button className="button primary" disabled={busy}>
+          <KeyRound size={16} />
+          עדכון סיסמה
+        </button>
+      </form>
+    </section>
+  );
+}

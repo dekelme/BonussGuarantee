@@ -1,0 +1,496 @@
+import { z } from 'zod';
+import { selectPricingRules, type PricingRule } from './pricing';
+
+export const guaranteeTypes = {
+  performance: 'ביצוע',
+  tender: 'מכרז',
+  advance: 'מקדמה',
+  quality: 'טיב',
+  rent: 'שכירות',
+  workforce: 'כוח אדם',
+  tax: 'מיסים',
+  payment: 'תשלום',
+} as const;
+export type GuaranteeType = keyof typeof guaranteeTypes;
+export const statuses = {
+  draft: 'טיוטה',
+  approval: 'באישור',
+  payment: 'ממתינה לתשלום',
+  ready: 'מוכנה להנפקה',
+  active: 'פעילה',
+  expired: 'פקעה',
+  returned: 'הוחזרה',
+  claimed: 'חולטה',
+  cancelled: 'בוטלה',
+} as const;
+export type Status = keyof typeof statuses;
+export const pipeline: Status[] = ['draft', 'approval', 'payment', 'ready', 'active'];
+export const roleLabels = {
+  viewer: 'צפייה',
+  operator: 'תפעול',
+  approver: 'מאשר',
+  manager: 'מנהל',
+  admin: 'מנהל מערכת',
+} as const;
+export type Role = keyof typeof roleLabels;
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+}
+export interface Company {
+  active?: number;
+  version?: number;
+  id: string;
+  name: string;
+  registration: string;
+  groupName: string;
+  parentId: string | null;
+  industry: string;
+}
+export interface Beneficiary {
+  active?: number;
+  version?: number;
+  id: string;
+  name: string;
+  kind: 'private' | 'government' | 'other';
+  registration: string;
+  address: string;
+}
+export interface Fronter {
+  active?: number;
+  version?: number;
+  id: string;
+  name: string;
+}
+export interface Facility {
+  companyGroup?: string;
+  committeeRequired?: number;
+  committee?: {
+    id: string;
+    approvedOn: string;
+    expiresOn: string;
+    limitMinor: number;
+    restrictions: string;
+  } | null;
+  pricingRules?: PricingRule[];
+  pricingBasis?: 365 | 366;
+  utilizationTiming?: 'before' | 'after';
+  insuredMinor?: number;
+  underwritingNotes?: string;
+  id: string;
+  name: string;
+  companyId: string;
+  companyName: string;
+  limitMinor: number;
+  currency: string;
+  expiresOn: string;
+  status: string;
+  minMinor: number;
+  maxMinor: number;
+  maxDays: number;
+  allowedTypes: GuaranteeType[];
+  annualRateBps: number;
+  minFeeMinor: number;
+  documentFeeMinor: number;
+  vatBps: number;
+  activeMinor: number;
+  reservedMinor: number;
+  availableMinor: number;
+  exposureMinor: number;
+  companyIds: string[];
+  version: number;
+}
+export interface Pricing {
+  principalMinor: number;
+  days: number;
+  annualRateBps: number;
+  basis: 365 | 366;
+  appliedRules?: PricingRule[];
+  utilizationBps?: number;
+  utilizationTiming?: 'before' | 'after';
+  calculatedMinor: number;
+  minimumApplied: boolean;
+  feeMinor: number;
+  documentFeeMinor: number;
+  vatBps: number;
+  vatMinor: number;
+  totalMinor: number;
+}
+export interface Guarantee {
+  guarantorId?: string | null;
+  guarantorName?: string | null;
+  guarantorRegistration?: string | null;
+  groupSnapshot?: string | null;
+  alertOn?: string | null;
+  issuedAt?: string | null;
+  committeeApprovalId?: string | null;
+  committeeReviewReference?: string;
+  createdBy?: string;
+  id: string;
+  number: string | null;
+  externalNumber: string;
+  companyId: string;
+  companyName: string;
+  facilityId: string;
+  facilityName: string;
+  beneficiaryId: string;
+  beneficiaryName: string;
+  type: GuaranteeType;
+  status: Status;
+  principalMinor: number;
+  indexedMinor: number;
+  startsOn: string;
+  endsOn: string;
+  releaseOn: string;
+  claimDays: number;
+  currency: string;
+  contractNumber: string;
+  folderUrl: string;
+  crmReference: string;
+  notes: string;
+  pricing: Pricing;
+  createdAt: string;
+  version: number;
+  releasedAt: string | null;
+  fronterId: string | null;
+}
+export interface AuditEvent {
+  id: string;
+  entityId: string;
+  entityType: string;
+  actor: string;
+  action: string;
+  beforeJson: string | null;
+  afterJson: string | null;
+  reason: string;
+  createdAt: string;
+}
+export interface DocumentLink {
+  actorId: string;
+  notes: string;
+  id: string;
+  entityId: string;
+  name: string;
+  kind: string;
+  url: string;
+  version: number;
+  createdAt: string;
+  actor: string;
+}
+export interface Alert {
+  id: string;
+  entityId: string;
+  title: string;
+  detail: string;
+  severity: 'warning' | 'danger' | 'info';
+  dueOn: string;
+  owner: string;
+}
+export interface Bootstrap {
+  user: User;
+  demo: boolean;
+  companies: Company[];
+  beneficiaries: Beneficiary[];
+  fronters: Fronter[];
+  facilities: Facility[];
+}
+export interface Portfolio {
+  activeFacilityCount: number;
+  totalFacilitiesMinor: number;
+  activeMinor: number;
+  reservedMinor: number;
+  availableMinor: number;
+  exposureMinor: number;
+  activeCount: number;
+  pipelineCount: number;
+  durationYears: number;
+  asOf: string;
+  byType: { type: GuaranteeType; amount: number }[];
+  runoff: { label: string; principal: number; exposure: number }[];
+  recent: Guarantee[];
+  alerts: Alert[];
+}
+
+const text = z.string().trim().min(1, 'שדה חובה').max(200);
+const day = z.iso.date({ error: 'יש להזין תאריך תקין' });
+const amount = z.number().int().positive().max(1_000_000_000_000);
+export const safeUrl = z.union([
+  z.literal(''),
+  z
+    .url()
+    .max(2000)
+    .refine((v) => new URL(v).protocol === 'https:', 'יש להזין קישור HTTPS'),
+]);
+export const requestSchema = z
+  .object({
+    guarantorId: text.nullable().optional(),
+    alertOn: day.nullable().optional(),
+    groupOverride: z.string().trim().min(1).max(200).optional(),
+    groupOverrideReason: z.string().trim().min(3).max(2000).optional(),
+    companyId: text,
+    facilityId: text,
+    beneficiaryId: text,
+    type: z.enum(Object.keys(guaranteeTypes) as [GuaranteeType, ...GuaranteeType[]]),
+    principalMinor: amount,
+    startsOn: day,
+    endsOn: day,
+    releaseOn: day,
+    claimDays: z.number().int().min(0).max(365).default(0),
+    contractNumber: z.string().max(100).default(''),
+    folderUrl: safeUrl.default(''),
+    crmReference: z.string().max(200).default(''),
+    notes: z.string().max(3000).default(''),
+    fronterId: z.string().nullable().default(null),
+  })
+  .refine((v) => v.endsOn >= v.startsOn, { message: 'סיום התוקף קודם לתחילתו', path: ['endsOn'] })
+  .refine((v) => v.releaseOn >= v.endsOn, {
+    message: 'מועד השחרור הצפוי אינו יכול להקדים את סיום התוקף',
+    path: ['releaseOn'],
+  });
+export type RequestInput = z.infer<typeof requestSchema>;
+export const companySchema = z.object({
+  name: text,
+  registration: z.string().regex(/^\d{9}$/, 'ח.פ. חייב לכלול 9 ספרות'),
+  groupName: text,
+  parentId: z.string().nullable().default(null),
+  industry: text,
+});
+export const beneficiarySchema = z.object({
+  name: text,
+  kind: z.enum(['private', 'government', 'other']),
+  registration: z.string().max(30).default(''),
+  address: z.string().max(300).default(''),
+});
+export const facilitySchema = z
+  .object({
+    committeeRequired: z.number().int().min(0).max(1).default(0),
+    name: text,
+    companyId: text,
+    companyIds: z.array(text).min(1),
+    limitMinor: amount,
+    expiresOn: day,
+    minMinor: amount,
+    maxMinor: amount,
+    maxDays: z.number().int().min(1).max(3650),
+    annualRateBps: z.number().int().min(0).max(10000),
+    minFeeMinor: z.number().int().min(0),
+    documentFeeMinor: z.number().int().min(0),
+    vatBps: z.number().int().min(0).max(10000),
+    allowedTypes: z
+      .array(z.enum(Object.keys(guaranteeTypes) as [GuaranteeType, ...GuaranteeType[]]))
+      .min(1),
+  })
+  .refine((v) => v.minMinor <= v.maxMinor && v.maxMinor <= v.limitMinor, {
+    message: 'מגבלות הסכום אינן תקינות',
+  });
+export const changeSchema = z.object({
+  version: z.number().int().positive(),
+  action: z.enum([
+    'submit',
+    'approve',
+    'payment',
+    'issue',
+    'cancel',
+    'return',
+    'expire',
+    'claim',
+    'settleClaim',
+    'reviewCommittee',
+    'amend',
+    'external',
+  ]),
+  reason: z.string().trim().min(3, 'נדרש נימוק של לפחות 3 תווים').max(2000),
+  reference: z.string().max(200).default(''),
+  principalMinor: amount.optional(),
+  endsOn: day.optional(),
+  releaseOn: day.optional(),
+  externalNumber: z.string().max(100).optional(),
+});
+export type ChangeInput = z.infer<typeof changeSchema>;
+export const dayCount = (start: string, end: string) =>
+  Math.round((Date.parse(end) - Date.parse(start)) / 86_400_000) + 1;
+export const today = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jerusalem',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+export function price(
+  principalMinor: number,
+  startsOn: string,
+  endsOn: string,
+  f: Pick<Facility, 'annualRateBps' | 'minFeeMinor' | 'documentFeeMinor' | 'vatBps'> &
+    Partial<Facility>,
+  type = '',
+): Pricing {
+  const days = dayCount(startsOn, endsOn);
+  if (
+    !Number.isSafeInteger(principalMinor) ||
+    principalMinor <= 0 ||
+    !Number.isFinite(days) ||
+    days <= 0
+  )
+    throw new Error('נתוני תמחור לא תקינים');
+  const basis = f.pricingBasis ?? 365;
+  const utilizationTiming = f.utilizationTiming ?? 'after';
+  const utilizationBps = f.limitMinor
+    ? Math.round(
+        (((f.activeMinor ?? 0) +
+          (f.reservedMinor ?? 0) +
+          (utilizationTiming === 'after' ? principalMinor : 0)) /
+          f.limitMinor) *
+          10000,
+      )
+    : 0;
+  const { rate, applied } = selectPricingRules(
+    f.pricingRules ?? [],
+    f.annualRateBps,
+    type,
+    days,
+    utilizationBps,
+  );
+  const calculatedMinor = Math.round((((principalMinor * rate) / 10000) * days) / basis);
+  const feeMinor = Math.max(calculatedMinor, f.minFeeMinor);
+  const vatMinor = Math.round(((feeMinor + f.documentFeeMinor) * f.vatBps) / 10000);
+  return {
+    principalMinor,
+    days,
+    annualRateBps: rate,
+    basis,
+    appliedRules: applied,
+    utilizationBps,
+    utilizationTiming,
+    calculatedMinor,
+    minimumApplied: feeMinor > calculatedMinor,
+    feeMinor,
+    documentFeeMinor: f.documentFeeMinor,
+    vatBps: f.vatBps,
+    vatMinor,
+    totalMinor: feeMinor + f.documentFeeMinor + vatMinor,
+  };
+}
+export function validateFacility(input: RequestInput, f: Facility, ownReservation = 0) {
+  return [
+    { label: 'חברה מורשית במסגרת', pass: f.companyIds.includes(input.companyId) },
+    { label: 'מסגרת פעילה ובתוקף', pass: f.status === 'active' && f.expiresOn >= today() },
+    { label: 'סוג ערבות מותר', pass: f.allowedTypes.includes(input.type) },
+    {
+      label: 'סכום בגבולות המסגרת',
+      pass: input.principalMinor >= f.minMinor && input.principalMinor <= f.maxMinor,
+    },
+    { label: 'תקופה מותרת', pass: dayCount(input.startsOn, input.endsOn) <= f.maxDays },
+    { label: 'יתרה פנויה מספקת', pass: input.principalMinor <= f.availableMinor + ownReservation },
+    { label: 'תאריך סיום עתידי', pass: input.endsOn >= today() },
+    ...(f.committeeRequired
+      ? [
+          {
+            label: 'אישור ועדה בתוקף',
+            pass:
+              !!f.committee &&
+              f.committee.approvedOn <= today() &&
+              f.committee.expiresOn >= today(),
+          },
+          {
+            label: 'ניצול מחויב בגבולות אישור הוועדה',
+            pass:
+              !!f.committee &&
+              f.activeMinor + f.reservedMinor - ownReservation + input.principalMinor <=
+                f.committee.limitMinor,
+          },
+        ]
+      : []),
+  ];
+}
+export function indexedAmount(
+  principal: number,
+  components: { weight: number; base: number; current: number }[],
+) {
+  if (
+    !components.length ||
+    Math.abs(components.reduce((s, c) => s + c.weight, 0) - 100) > 0.00001 ||
+    components.some(
+      (c) =>
+        c.base <= 0 ||
+        c.current <= 0 ||
+        c.weight < 0 ||
+        ![c.base, c.current, c.weight].every(Number.isFinite),
+    )
+  )
+    throw new Error('רכיבי הצמדה לא תקינים');
+  return Math.max(
+    principal,
+    Math.round(
+      principal * components.reduce((s, c) => s + ((c.current / c.base) * c.weight) / 100, 0),
+    ),
+  );
+}
+export const permissions: Record<string, Role[]> = {
+  write: ['operator', 'approver', 'manager', 'admin'],
+  approve: ['approver', 'manager'],
+  sensitive: ['manager'],
+  audit: ['manager', 'admin'],
+  export: ['operator', 'approver', 'manager', 'admin'],
+  admin: ['admin'],
+};
+export const can = (role: Role, permission: string) =>
+  permissions[permission]?.includes(role) ?? false;
+export function nextStatus(status: Status, action: ChangeInput['action'], role: Role): Status {
+  const transitions: Partial<
+    Record<ChangeInput['action'], { from: Status[]; to: Status; permission: string }>
+  > = {
+    submit: { from: ['draft'], to: 'approval', permission: 'write' },
+    approve: { from: ['approval'], to: 'payment', permission: 'approve' },
+    payment: { from: ['payment'], to: 'ready', permission: 'write' },
+    issue: { from: ['ready'], to: 'active', permission: 'write' },
+    cancel: {
+      from: ['draft', 'approval', 'payment', 'ready'],
+      to: 'cancelled',
+      permission: 'sensitive',
+    },
+    return: { from: ['active', 'expired'], to: 'returned', permission: 'sensitive' },
+    expire: { from: ['active'], to: 'expired', permission: 'sensitive' },
+    claim: { from: ['active', 'expired'], to: 'claimed', permission: 'sensitive' },
+    settleClaim: { from: ['claimed'], to: 'returned', permission: 'sensitive' },
+  };
+  if (action === 'reviewCommittee') {
+    if (!['approval', 'payment', 'ready', 'active'].includes(status) || !can(role, 'sensitive'))
+      throw new Error('נדרשת הרשאת מנהל עסקי לבדיקת מגבלות ועדה');
+    return status;
+  }
+  if (action === 'amend' || action === 'external') {
+    if (status !== 'active' || !can(role, action === 'amend' ? 'sensitive' : 'write'))
+      throw new Error('אין הרשאה לפעולה במצב הנוכחי');
+    return status;
+  }
+  const t = transitions[action];
+  if (!t || !t.from.includes(status) || !can(role, t.permission))
+    throw new Error('אין הרשאה לפעולה במצב הנוכחי');
+  return t.to;
+}
+export function availableActions(status: Status, role: Role): ChangeInput['action'][] {
+  return changeSchema.shape.action.options.filter((action) => {
+    try {
+      nextStatus(status, action, role);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+export const actionLabels: Record<ChangeInput['action'], string> = {
+  submit: 'העברה לאישור',
+  approve: 'אישור הבקשה',
+  payment: 'קליטת תשלום',
+  issue: 'רישום הנפקה',
+  cancel: 'ביטול הבקשה',
+  return: 'החזרה ושחרור מסגרת',
+  expire: 'סימון פקיעה',
+  claim: 'רישום חילוט',
+  settleClaim: 'סגירת חילוט ושחרור מסגרת',
+  reviewCommittee: 'אישור עמידה במגבלות ועדה',
+  amend: 'שינוי סכום / תקופה',
+  external: 'עדכון מספר פרונטר',
+};
