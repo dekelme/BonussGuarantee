@@ -27,7 +27,7 @@ npm run dev:api
 
 ```powershell
 node tools/initial-admin.mjs --email admin@example.com --name "מנהל מערכת"
-npx wrangler d1 execute bonus-guarantees --local --file tmp/bootstrap-admin.sql
+npx wrangler d1 execute bonuss-guarantees --local --file tmp/bootstrap-admin.sql
 Remove-Item -LiteralPath tmp/bootstrap-admin.sql
 ```
 
@@ -50,10 +50,10 @@ npm run format:check
 
 ## הכנה ל־Cloudflare
 
-1. צרו בסיס D1 ייעודי בפקודה `npx wrangler d1 create bonus-guarantees` והעתיקו את ה־database_id אל `wrangler.jsonc`. המזהה בקובץ כרגע הוא מזהה מקומי לדוגמה.
+1. צרו בסיס D1 ייעודי בפקודה `npx wrangler d1 create bonuss-guarantees` והעתיקו את ה־database_id אל `wrangler.jsonc`. שם ה־Worker ב־Cloudflare הוא `bonussguarantee` וחייב להתאים לשם בקובץ. המזהה בקובץ כרגע הוא מזהה מקומי לדוגמה.
 2. הגדירו דומיין ואת Cloudflare Access עם ספק הזהות של החברה. הגדירו `ACCESS_TEAM_DOMAIN` (ללא https://) ו־`ACCESS_AUD`. השאירו `ENVIRONMENT=production` ו־`LOCAL_DEMO=false`.
 3. הפעילו MFA אצל ספק הזהות; הגבילו למשתמשים מורשים והגדירו משך סשן מתאים. חסמו גישות עוקפות. API מאמת JWT גם מאחורי Access.
-4. הריצו `npx wrangler d1 migrations apply bonus-guarantees --remote` על בסיס הייצור הנכון. השתמשו בכלי מנהל ראשון לעיל והחילו את הקובץ עם `--remote` במקום `--local`, רק לאחר אימות היעד. הסירו את הקובץ לאחר הקליטה. אין להעתיק נתוני הדגמה או חשבון מקומי לייצור.
+4. הריצו `npx wrangler d1 migrations apply bonuss-guarantees --remote` על בסיס הייצור הנכון. השתמשו בכלי מנהל ראשון לעיל והחילו את הקובץ עם `--remote` במקום `--local`, רק לאחר אימות היעד. הסירו את הקובץ לאחר הקליטה. אין להעתיק נתוני הדגמה או חשבון מקומי לייצור.
 5. בצעו את קבלת האבטחה והעסקים המתועדת ב־`docs/COMPLIANCE.md`, הגדירו גיבוי ושחזור ושמירת מסמכים.
 6. הריצו `npm run build`, אחריו `npx wrangler deploy --dry-run`, ורק בסיום `npm run deploy`.
 

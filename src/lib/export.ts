@@ -161,7 +161,7 @@ async function downloadWorkbook(
   );
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `bonus-${name}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  anchor.download = `bonuss-${name}-${new Date().toISOString().slice(0, 10)}.xlsx`;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
