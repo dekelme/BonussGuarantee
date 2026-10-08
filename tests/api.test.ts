@@ -1208,6 +1208,88 @@ describe('Authenticated application integration', () => {
         .status,
     ).toBe(401);
   });
+  it('deletes users only as admin, revokes sessions and preserves business and audit history atomically', async () => {
+    const admin = await login('admin'),
+      operator = await login('operator'),
+      viewer = await login('viewer');
+    const created = await request('/guarantees', input, operator);
+    expect(created.status).toBe(201);
+    const payload = { version: 1, reason: 'Employee left the company' };
+    expect((await request('/users/operator/delete', payload, viewer)).status).toBe(403);
+    expect((await request('/users/admin/delete', payload, admin)).status).toBe(422);
+    expect((await request('/users/system-index/delete', payload, admin)).status).toBe(422);
+    expect(
+      (await request('/users/operator/delete', { ...payload, reason: '' }, admin)).status,
+    ).toBe(422);
+    expect(
+      (await request('/users/operator/delete', { ...payload, version: 2 }, admin)).status,
+    ).toBe(409);
+    db.exec(
+      "CREATE TRIGGER test_user_delete_audit BEFORE INSERT ON events WHEN NEW.action='user_deleted' BEGIN SELECT RAISE(ABORT,'test audit failure'); END",
+    );
+    expect((await request('/users/operator/delete', payload, admin)).status).toBe(500);
+    expect(db.prepare("SELECT active,deletedAt FROM users WHERE id='operator'").get()).toEqual({
+      active: 1,
+      deletedAt: null,
+    });
+    expect((await request('/bootstrap', undefined, operator)).status).toBe(200);
+    db.exec('DROP TRIGGER test_user_delete_audit');
+    expect((await request('/users/operator/delete', payload, admin)).status).toBe(200);
+    const deleted = db
+      .prepare("SELECT active,passwordHash,deletedAt FROM users WHERE id='operator'")
+      .get();
+    expect(deleted?.active).toBe(0);
+    expect(deleted?.passwordHash).toBeNull();
+    expect(deleted?.deletedAt).toBeTruthy();
+    expect((await request('/bootstrap', undefined, operator)).status).toBe(401);
+    expect(
+      (await request('/auth/login', { email: 'operator@example.test', password: testPassword }))
+        .status,
+    ).toBe(401);
+    expect(
+      ((await (await request('/users', undefined, admin)).json()) as { id: string }[]).some(
+        (u) => u.id === 'operator',
+      ),
+    ).toBe(false);
+    expect(db.prepare("SELECT COUNT(*) n FROM requests WHERE createdBy='operator'").get()?.n).toBe(
+      1,
+    );
+    expect(
+      db.prepare("SELECT COUNT(*) n FROM events WHERE actor='operator'").get()?.n,
+    ).toBeGreaterThan(0);
+    expect(
+      db
+        .prepare(
+          "SELECT COUNT(*) n FROM events WHERE action='user_deleted' AND entityId='operator'",
+        )
+        .get()?.n,
+    ).toBe(1);
+    expect((await request('/users/operator/delete', payload, admin)).status).toBe(404);
+    expect(
+      (
+        await request(
+          '/users/operator',
+          {
+            name: 'Operator',
+            role: 'operator',
+            active: true,
+            version: 2,
+            reason: 'Restore account',
+          },
+          admin,
+        )
+      ).status,
+    ).toBe(404);
+    expect(() => db.exec("UPDATE users SET active=1 WHERE id='operator'")).toThrow(
+      'DELETED_USER_CANNOT_LOGIN',
+    );
+    expect(() =>
+      db.exec(
+        "UPDATE users SET active=0,passwordHash=NULL,deletedAt='2026-10-08' WHERE id='admin'",
+      ),
+    ).toThrow('last_active_admin');
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toHaveLength(0);
+  });
   it('creates users, requires password change, records reset without secrets', async () => {
     const cookie = await login('admin');
     const r = await request(

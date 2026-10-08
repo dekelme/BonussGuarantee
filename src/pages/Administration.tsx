@@ -1,6 +1,6 @@
 import { useQueryState } from '../lib/query-state';
 import { useState, type FormEvent } from 'react';
-import { Plus, Pencil, KeyRound } from 'lucide-react';
+import { Plus, Pencil, KeyRound, Trash2 } from 'lucide-react';
 import { roleLabels, type Bootstrap, type User } from '../../shared/domain';
 import { api, useApi } from '../lib/api';
 import { Modal, ErrorBox, Loading } from '../components/ui';
@@ -22,6 +22,7 @@ export function Administration({
 }) {
   const [revision, setRevision] = useState(0),
     [editing, setEditing] = useState<Account | 'new'>(),
+    [deleting, setDeleting] = useState<Account>(),
     [tab, setTab] = useQueryState('settings.tab', 'users', [
       'users',
       'password',
@@ -79,7 +80,12 @@ export function Administration({
       ) : tab === 'password' ? (
         <PasswordForm />
       ) : admin ? (
-        <Users revision={revision} onEdit={setEditing} />
+        <Users
+          revision={revision}
+          onEdit={setEditing}
+          onDelete={setDeleting}
+          currentUserId={bootstrap.user.id}
+        />
       ) : (
         <section className="panel">
           <p className="form-note">
@@ -97,10 +103,30 @@ export function Administration({
           }}
         />
       )}
+      {deleting && (
+        <DeleteUser
+          account={deleting}
+          onClose={() => setDeleting(undefined)}
+          onDeleted={() => {
+            setDeleting(undefined);
+            setRevision((x) => x + 1);
+          }}
+        />
+      )}
     </>
   );
 }
-function Users({ revision, onEdit }: { revision: number; onEdit: (u: Account | 'new') => void }) {
+function Users({
+  revision,
+  onEdit,
+  onDelete,
+  currentUserId,
+}: {
+  revision: number;
+  onEdit: (u: Account | 'new') => void;
+  onDelete: (u: Account) => void;
+  currentUserId: string;
+}) {
   const { data, error, loading } = useApi<Account[]>('/users', revision);
   return (
     <section className="panel">
@@ -150,6 +176,14 @@ function Users({ revision, onEdit }: { revision: number; onEdit: (u: Account | '
                       <Pencil size={14} />
                       עריכה
                     </button>
+                    <button
+                      className="button secondary"
+                      disabled={u.id === currentUserId || u.id === 'system-index'}
+                      onClick={() => onDelete(u)}
+                      aria-label={`מחיקת ${u.name}`}
+                    >
+                      <Trash2 size={14} /> מחיקה
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -162,6 +196,64 @@ function Users({ revision, onEdit }: { revision: number; onEdit: (u: Account | '
         חיבורים קיימים. כל שינוי נשמר ביומן הביקורת.
       </p>
     </section>
+  );
+}
+function DeleteUser({
+  account,
+  onClose,
+  onDeleted,
+}: {
+  account: Account;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const [reason, setReason] = useState(''),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState('');
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/users/${account.id}/delete`, { version: account.version, reason });
+      onDeleted();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title="מחיקת משתמש" onClose={onClose}>
+      <form onSubmit={submit} className="entity-form">
+        <p>
+          למחוק את המשתמש <strong>{account.name}</strong> (<bdi>{account.email}</bdi>)?
+        </p>
+        <p className="form-note">
+          המשתמש יוסר מרשימת המשתמשים והגישה שלו תבוטל מיד. פעולותיו ופרטי הזיהוי שלו יישמרו
+          בהיסטוריית הביקורת.
+        </p>
+        <label>
+          סיבת המחיקה
+          <textarea
+            required
+            minLength={3}
+            maxLength={1000}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </label>
+        <ErrorBox message={error} />
+        <div className="modal-footer">
+          <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
+            ביטול
+          </button>
+          <button className="button primary" disabled={busy}>
+            {busy ? 'מוחק…' : 'מחיקת משתמש'}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 function UserForm({

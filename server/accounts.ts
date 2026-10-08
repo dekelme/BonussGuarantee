@@ -132,7 +132,7 @@ accounts.get('/users', async (c) =>
   c.json(
     (
       await c.env.DB.prepare(
-        `SELECT id,email,name,role,active,lastSeenAt,mustChangePassword,failedAttempts,lockedAt,version FROM users ORDER BY name`,
+        `SELECT id,email,name,role,active,lastSeenAt,mustChangePassword,failedAttempts,lockedAt,version FROM users WHERE deletedAt IS NULL ORDER BY name`,
       ).all()
     ).results,
   ),
@@ -198,7 +198,9 @@ accounts.post('/users/:id', async (c) => {
     throw new HTTPException(422, {
       message: 'לא ניתן להסיר את הרשאת מנהל המערכת של החשבון המחובר',
     });
-  const before = await c.env.DB.prepare('SELECT * FROM users WHERE id=?').bind(id).first<Account>();
+  const before = await c.env.DB.prepare('SELECT * FROM users WHERE id=? AND deletedAt IS NULL')
+    .bind(id)
+    .first<Account>();
   if (!before) throw new HTTPException(404, { message: 'המשתמש לא נמצא' });
   const hash = input.newPassword ? await hashPassword(input.newPassword) : before.passwordHash;
   await c.env.DB.batch(
@@ -235,6 +237,42 @@ accounts.post('/users/:id', async (c) => {
         reason: input.reason,
       }),
       c.env.DB.prepare('DELETE FROM sessions WHERE userId=?').bind(id),
+    ]),
+  );
+  return c.json({ ok: true });
+});
+accounts.post('/users/:id/delete', async (c) => {
+  const input = z
+    .object({
+      version: z.number().int().positive(),
+      reason: z.string().trim().min(3).max(1000),
+    })
+    .parse(await c.req.json());
+  const id = c.req.param('id');
+  if (id === c.get('user').id)
+    throw new HTTPException(422, { message: 'לא ניתן למחוק את החשבון המחובר' });
+  if (id === 'system-index')
+    throw new HTTPException(422, { message: 'לא ניתן למחוק את חשבון סנכרון המדדים' });
+  const before = await c.env.DB.prepare('SELECT * FROM users WHERE id=? AND deletedAt IS NULL')
+    .bind(id)
+    .first<Account>();
+  if (!before) throw new HTTPException(404, { message: 'המשתמש לא נמצא' });
+  const deletedAt = new Date().toISOString();
+  await c.env.DB.batch(
+    versionedStatements(c.env.DB, 'users', id, input.version, [
+      c.env.DB.prepare(
+        'UPDATE users SET deletedAt=?,active=0,passwordHash=NULL,version=version+1 WHERE id=? AND version=?',
+      ).bind(deletedAt, id, input.version),
+      c.env.DB.prepare('DELETE FROM sessions WHERE userId=?').bind(id),
+      eventStatement(c.env.DB, {
+        entityType: 'user',
+        entityId: id,
+        actor: c.get('user').id,
+        action: 'user_deleted',
+        before: { ...publicUser(before), active: before.active },
+        after: { deletedAt },
+        reason: input.reason,
+      }),
     ]),
   );
   return c.json({ ok: true });
