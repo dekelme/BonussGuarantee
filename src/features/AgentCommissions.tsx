@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { Agent, CommissionEntry, Referral } from '../../shared/agents';
 import { commissionAmount, quarterDueOn } from '../../shared/agents';
-import { can, today, type User } from '../../shared/domain';
+import { can, canReviewRecord, today, type User } from '../../shared/domain';
 import { api, useApi } from '../lib/api';
 import { date, money } from '../lib/format';
 import { ErrorBox, Field, Loading, Modal, ModalForm, Empty } from '../components/ui';
@@ -204,18 +204,20 @@ export function GuaranteeAgent({
           <p>
             הסכמת לקוח: {r.consentReference} · הכרה בהפניה: {r.recognitionReference}
           </p>
-          {r.status === 'pending' && can(user.role, 'approve') && r.createdBy !== user.id && (
-            <button
-              className="button secondary"
-              onClick={() => {
-                setReview(r);
-                setError('');
-              }}
-            >
-              בדיקת שיוך
-            </button>
-          )}
-          {r.status === 'pending' && r.createdBy === user.id && (
+          {r.status === 'pending' &&
+            can(user.role, 'approve') &&
+            canReviewRecord(user, r.createdBy) && (
+              <button
+                className="button secondary"
+                onClick={() => {
+                  setReview(r);
+                  setError('');
+                }}
+              >
+                בדיקת שיוך
+              </button>
+            )}
+          {r.status === 'pending' && !canReviewRecord(user, r.createdBy) && (
             <p className="form-note">ממתין לבדיקה של מאשר עסקי אחר.</p>
           )}
           {r.status === 'approved' && can(user.role, 'write') && (
@@ -439,11 +441,13 @@ export function CommissionTable({
                 <td>{e.paidAt ? `${date(e.paidAt)} · ${e.paymentReference}` : 'טרם תועד'}</td>
                 {showActions && (
                   <td>
-                    {!e.paidAt && can(user.role, 'approve') && e.createdBy !== user.id && (
-                      <button className="button secondary" onClick={() => setPayment(e)}>
-                        תיעוד {e.totalMinor < 0 ? 'קיזוז' : 'תשלום'}
-                      </button>
-                    )}
+                    {!e.paidAt &&
+                      can(user.role, 'approve') &&
+                      canReviewRecord(user, e.createdBy) && (
+                        <button className="button secondary" onClick={() => setPayment(e)}>
+                          תיעוד {e.totalMinor < 0 ? 'קיזוז' : 'תשלום'}
+                        </button>
+                      )}
                     {e.kind === 'collection' && onRefund && can(user.role, 'write') && (
                       <button className="button secondary" onClick={() => onRefund(e)}>
                         החזר / התאמה

@@ -1,5 +1,11 @@
 import { useState, type FormEvent } from 'react';
-import { can, type Bootstrap, type DocumentLink, type Guarantee } from '../../shared/domain';
+import {
+  can,
+  canReviewRecord,
+  type Bootstrap,
+  type DocumentLink,
+  type Guarantee,
+} from '../../shared/domain';
 import type { IssuanceReadiness, WordingReview } from '../../shared/issuance';
 import { api, useApi } from '../lib/api';
 import { datetime } from '../lib/format';
@@ -33,9 +39,9 @@ export function IssuancePanel({
   const canReview =
     beforeIssue &&
     can(user.role, 'approve') &&
-    g.createdBy !== user.id &&
+    canReviewRecord(user, g.createdBy) &&
     draft &&
-    draft.actorId !== user.id;
+    canReviewRecord(user, draft.actorId);
   async function save(
     event: FormEvent<HTMLFormElement>,
     kind: 'wording-review' | 'issuance-evidence',

@@ -10,7 +10,7 @@ import {
   type Referral,
   type CommissionEntry,
 } from '../shared/agents';
-import { safeUrl, today } from '../shared/domain';
+import { safeUrl, today, canReviewRecord } from '../shared/domain';
 import { deny, pageNumber, requirePermission, type AppContext } from './http';
 import { eventStatement, getGuarantee, guardedStatements, versionedStatements } from './db';
 
@@ -254,7 +254,7 @@ agents.post('/referrals/:id/review', async (c) => {
     .first<ReferralRow>();
   if (!before) deny('ההפניה לא נמצאה', 404);
   if (before.status !== 'pending') deny('ההפניה כבר נבדקה', 409);
-  if (before.createdBy === user.id) deny('אישור הפניה דורש משתמש אחר מהיוצר', 403);
+  if (!canReviewRecord(user, before.createdBy)) deny('אישור הפניה דורש משתמש אחר מהיוצר', 403);
   await c.env.DB.batch(
     versionedStatements(c.env.DB, 'agent_referrals', before.id, x.version, [
       c.env.DB.prepare(
@@ -478,7 +478,8 @@ agents.post('/commissions/:id/payment', async (c) => {
     .first<CommissionEntry>();
   if (!e) deny('הרשומה לא נמצאה', 404);
   if (e.paidAt) deny('התשלום כבר תועד', 409);
-  if (e.createdBy === user.id) deny('רישום תשלום או קיזוז דורש משתמש אחר ממזין הגבייה', 403);
+  if (!canReviewRecord(user, e.createdBy))
+    deny('רישום תשלום או קיזוז דורש משתמש אחר ממזין הגבייה', 403);
   if (x.paidOn > today() || x.paidOn < e.collectedOn) deny('תאריך תשלום לא תקין', 422);
   await c.env.DB.batch([
     c.env.DB.prepare(

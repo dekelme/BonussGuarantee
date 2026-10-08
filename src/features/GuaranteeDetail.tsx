@@ -12,6 +12,7 @@ import {
   type ChangeInput,
   guaranteeTypes,
   can,
+  canReviewRecord,
   availableActions,
   actionLabels,
 } from '../../shared/domain';
@@ -59,7 +60,7 @@ export function GuaranteeDetail({
   const actions = g
     ? availableActions(g.status, role).filter(
         (a) =>
-          (a !== 'approve' || g.createdBy !== bootstrap.user.id) &&
+          (a !== 'approve' || canReviewRecord(bootstrap.user, g.createdBy)) &&
           (a !== 'reviewCommittee' || !!facility?.committeeRequired),
       )
     : [];

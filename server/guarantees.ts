@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import {
   actionLabels,
+  canReviewRecord,
   changeSchema,
   nextStatus,
   price,
@@ -191,7 +192,7 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
   } catch (e) {
     deny((e as Error).message, 403);
   }
-  if (input.action === 'approve' && g.createdBy === user.id)
+  if (input.action === 'approve' && !canReviewRecord(user, g.createdBy))
     deny('אישור הבקשה נדרש ממשתמש אחר מיוצר הבקשה', 403);
   if (input.action === 'issue') {
     const readiness = await getIssuanceReadiness(c.env.DB, id);

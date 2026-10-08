@@ -1,0 +1,2 @@
+# D1 trigger migrations require consistent line endings across Windows and Linux.
+*.sql text eol=lf

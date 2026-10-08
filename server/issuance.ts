@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { IssuanceReadiness } from '../shared/issuance';
-import type { Alert } from '../shared/domain';
+import { canReviewRecord, type Alert } from '../shared/domain';
 import { eventStatement, getGuarantee, guardedStatements, versionedStatements } from './db';
 import { deny, requirePermission, type AppContext } from './http';
 
@@ -70,14 +70,14 @@ issuance.post('/guarantees/:id/wording-review', async (c) => {
   if (!g) deny('הערבות לא נמצאה', 404);
   if (!['draft', 'approval', 'payment', 'ready'].includes(g.status))
     deny('אישור נוסח זמין לפני הנפקה בלבד', 422);
-  if (g.createdBy === user.id) deny('אישור נוסח דורש משתמש אחר מיוצר הבקשה', 403);
+  if (!canReviewRecord(user, g.createdBy)) deny('אישור נוסח דורש משתמש אחר מיוצר הבקשה', 403);
   const document = await c.env.DB.prepare(
     "SELECT actor FROM documents WHERE id=? AND entityType='guarantee' AND entityId=?",
   )
     .bind(x.documentId, id)
     .first<{ actor: string }>();
   if (!document) deny('המסמך אינו שייך לערבות', 422);
-  if (document.actor === user.id) deny('מעלה הנוסח אינו יכול לאשר את הנוסח שהעלה', 403);
+  if (!canReviewRecord(user, document.actor)) deny('מעלה הנוסח אינו יכול לאשר את הנוסח שהעלה', 403);
   const state = await getIssuanceReadiness(c.env.DB, id);
   if (state?.draftId !== x.documentId) deny('יש לבדוק את גרסת הנוסח האחרונה שקושרה', 422);
   const reviewId = crypto.randomUUID();

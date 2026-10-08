@@ -429,14 +429,17 @@ export function indexedAmount(
 }
 export const permissions: Record<string, Role[]> = {
   write: ['operator', 'approver', 'manager', 'admin'],
-  approve: ['approver', 'manager'],
-  sensitive: ['manager'],
+  approve: ['approver', 'manager', 'admin'],
+  sensitive: ['manager', 'admin'],
   audit: ['manager', 'admin'],
   export: ['operator', 'approver', 'manager', 'admin'],
   admin: ['admin'],
 };
 export const can = (role: Role, permission: string) =>
   permissions[permission]?.includes(role) ?? false;
+// Administrators may perform every role's actions, including reviewing their own records.
+export const canReviewRecord = (user: Pick<User, 'id' | 'role'>, authorId: string | undefined) =>
+  user.role === 'admin' || user.id !== authorId;
 export function nextStatus(status: Status, action: ChangeInput['action'], role: Role): Status {
   const transitions: Partial<
     Record<ChangeInput['action'], { from: Status[]; to: Status; permission: string }>

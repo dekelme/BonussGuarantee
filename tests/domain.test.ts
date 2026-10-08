@@ -138,7 +138,7 @@ describe('Business rules', () => {
   });
   it('viewer and administrator cannot approve business requests', () => {
     expect(() => nextStatus('approval', 'approve', 'viewer')).toThrow();
-    expect(() => nextStatus('approval', 'approve', 'admin')).toThrow();
+    expect(nextStatus('approval', 'approve', 'admin')).toBe('payment');
     expect(nextStatus('approval', 'approve', 'approver')).toBe('payment');
   });
   it('only a manager may release capacity', () => {

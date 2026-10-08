@@ -187,7 +187,9 @@ describe('Authenticated application integration', () => {
       reference: 'REV-2',
       reason: 'Independent review',
     };
-    expect((await request(`/guarantees/${id}/wording-review`, review, admin)).status).toBe(403);
+    expect(
+      (await request(`/guarantees/${id}/wording-review`, { ...review, version: 2 }, admin)).status,
+    ).toBe(409);
     expect((await request(`/guarantees/${id}/wording-review`, review, operator)).status).toBe(403);
     expect(
       (await request(`/guarantees/${id}/wording-review`, { ...review, version: 2 }, approver))
@@ -441,6 +443,106 @@ describe('Authenticated application integration', () => {
     }
     return id;
   }
+  it('allows administrators to manage indexation, approve their own records, issue and release guarantees and approve agent payments', async () => {
+    const admin = await login('admin');
+    const id = await issueForAgent(admin, admin);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/indexation`,
+          {
+            version: 4,
+            reason: 'Administrator selected indexation',
+            components: [{ weightBps: 10000, baseValueId: null }],
+          },
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/indexation`,
+          {
+            version: 5,
+            reason: 'Invalid weights still rejected',
+            components: [{ weightBps: 9000, baseValueId: null }],
+          },
+          admin,
+        )
+      ).status,
+    ).toBe(422);
+    const { id: agentId } = (await (await request('/agents', agentInput, admin)).json()) as {
+      id: string;
+    };
+    const { id: referralId } = (await (
+      await request(`/guarantees/${id}/referrals`, { ...referralInput, agentId }, admin)
+    ).json()) as { id: string };
+    expect(
+      (
+        await request(
+          `/referrals/${referralId}/review`,
+          { version: 1, decision: 'approved', reason: 'Administrator reviewed own referral' },
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+    const posted = await request(
+      `/referrals/${referralId}/collections`,
+      {
+        collectedOn: today(),
+        reference: 'ADMIN-COLLECTION',
+        baseMinor: 10000,
+        vatBps: 1800,
+        reason: 'Collected fee',
+        guaranteeFeeOnly: true,
+      },
+      admin,
+    );
+    expect(posted.status).toBe(201);
+    const { id: entryId } = (await posted.json()) as { id: string };
+    expect(
+      (
+        await request(
+          `/commissions/${entryId}/payment`,
+          {
+            paidOn: today(),
+            paymentReference: 'ADMIN-PAYMENT',
+            invoiceUrl: 'https://example.test/invoice',
+            taxCertificateUrl: 'https://example.test/tax',
+            reason: 'Administrator payment record',
+          },
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+    const yesterday = new Date(Date.parse(today()) - 86400000).toISOString().slice(0, 10);
+    db.prepare('UPDATE requests SET endsOn=?,releaseOn=?,claimDays=0 WHERE id=?').run(
+      yesterday,
+      yesterday,
+      id,
+    );
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          {
+            action: 'return',
+            version: 5,
+            reference: 'ADMIN-RELEASE',
+            reason: 'Administrator release evidence',
+          },
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      db.prepare('SELECT actor FROM release_authorizations WHERE requestId=?').get(id)?.actor,
+    ).toBe('admin');
+    expect(
+      db.prepare('SELECT COUNT(*) n FROM events WHERE actor=?').get('admin')?.n,
+    ).toBeGreaterThan(0);
+  });
   it('snapshots agent terms, requires independent approval and blocks duplicate receipts and payments', async () => {
     const operator = await login('operator'),
       manager = await login('manager'),

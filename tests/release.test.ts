@@ -14,9 +14,10 @@ describe('Manual release policy', () => {
       '2026-02-01',
     );
   });
-  it('only a business manager can close a claimed guarantee and release capacity', () => {
+  it('business managers and administrators can close a claimed guarantee and release capacity', () => {
     expect(nextStatus('claimed', 'settleClaim', 'manager')).toBe('returned');
-    for (const role of ['admin', 'operator', 'approver', 'viewer'] as const)
+    expect(nextStatus('claimed', 'settleClaim', 'admin')).toBe('returned');
+    for (const role of ['operator', 'approver', 'viewer'] as const)
       expect(availableActions('claimed', role)).not.toContain('settleClaim');
     expect(() => nextStatus('active', 'settleClaim', 'manager')).toThrow();
   });
