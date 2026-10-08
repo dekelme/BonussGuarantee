@@ -660,6 +660,29 @@ td small,
   border-top: 1px solid #e5ecec;
   padding-top: 16px;
 }
+.password-input {
+  position: relative;
+  display: block;
+}
+.login-form .password-input input {
+  padding-right: 48px;
+}
+.password-visibility {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  width: 40px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  border-radius: 3px;
+}
+.password-visibility:hover {
+  color: var(--accent);
+  background: var(--cyan);
+}
 .password-form {
   max-width: 440px;
   padding: 20px 0;

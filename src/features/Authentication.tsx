@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { LogIn, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import { ErrorBox, Loading } from '../components/ui';
+import { PasswordInput } from '../components/PasswordInput';
 import type { User } from '../../shared/domain';
 type Session = { user: User; mustChangePassword: boolean };
 export function Authentication({ children }: { children: ReactNode }) {
@@ -107,9 +108,10 @@ export function Authentication({ children }: { children: ReactNode }) {
           )}
           <label>
             {session ? 'סיסמה נוכחית' : 'סיסמה'}
-            <input
+            <PasswordInput
+              key={session ? 'current-password' : 'login-password'}
+              aria-label={session ? 'סיסמה נוכחית' : 'סיסמה'}
               dir="ltr"
-              type="password"
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -120,9 +122,9 @@ export function Authentication({ children }: { children: ReactNode }) {
           {session && (
             <label>
               סיסמה חדשה
-              <input
+              <PasswordInput
+                aria-label="סיסמה חדשה"
                 dir="ltr"
-                type="password"
                 autoComplete="new-password"
                 minLength={12}
                 maxLength={128}
