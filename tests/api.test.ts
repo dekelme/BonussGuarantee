@@ -976,6 +976,19 @@ describe('Authenticated application integration', () => {
     expect(detail.analytics.runoff).toHaveLength(8);
   });
 
+  it('requires application authentication and permissions in production password mode', async () => {
+    env.ENVIRONMENT = 'production';
+    env.ACCESS_MODE = 'password';
+    expect((await request('/bootstrap')).status).toBe(401);
+    const cookie = await login('viewer');
+    const response = await request('/bootstrap', undefined, cookie);
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { demo: boolean }).demo).toBe(false);
+    expect((await request('/users', undefined, cookie)).status).toBe(403);
+    expect((await request('/auth/logout', {}, cookie, 'https://other.test')).status).toBe(403);
+    expect((await request('/auth/logout', {}, cookie)).status).toBe(200);
+    expect((await request('/bootstrap', undefined, cookie)).status).toBe(401);
+  });
   it('binds the signed production Access identity to the application account', async () => {
     const cookie = await login('operator');
     env.ENVIRONMENT = 'production';

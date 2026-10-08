@@ -24,6 +24,7 @@
   ],
   "vars": {
     "ENVIRONMENT": "production",
+    "ACCESS_MODE": "password",
     "ACCESS_TEAM_DOMAIN": "snowy-cell-0105.cloudflareaccess.com",
     "ACCESS_AUD": "0439ee780b72e215c04c6d273eff11b7adc1ee963a91365e89b47146583a3c08",
     "LOCAL_DEMO": "false",

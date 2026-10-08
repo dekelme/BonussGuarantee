@@ -31,6 +31,9 @@ export const passwordExpired = (u: Account) =>
   Date.parse(u.passwordChangedAt) < Date.now() - 180 * 86400000;
 export async function checkPerimeter(request: Request, env: Env) {
   if (env.ENVIRONMENT !== 'production') return;
+  // Only an explicit deployment setting disables the additional Access perimeter.
+  // Application passwords, sessions and permissions remain required in this mode.
+  if (env.ACCESS_MODE === 'password') return;
   if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD)
     throw new HTTPException(503, {
       message: 'נדרשת הגדרת Cloudflare Access עם אימות רב־שלבי לסביבת הייצור',
