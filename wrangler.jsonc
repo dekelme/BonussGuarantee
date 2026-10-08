@@ -1,6 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "bonussguarantee",
+  "account_id": "b1d6222446de56117e8781fc01387ec8",
+  "workers_dev": true,
+  "preview_urls": false,
   "main": "server/index.ts",
   "compatibility_date": "2026-10-04",
   "compatibility_flags": ["nodejs_compat"],
@@ -14,14 +17,15 @@
     {
       "binding": "DB",
       "database_name": "bonuss-guarantees",
-      "database_id": "00000000-0000-0000-0000-000000000001",
+      "database_id": "464c085a-5f7c-42fa-8d04-d4d103af38df",
+      "preview_database_id": "00000000-0000-0000-0000-000000000001",
       "migrations_dir": "db/migrations",
     },
   ],
   "vars": {
     "ENVIRONMENT": "production",
-    "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": "",
+    "ACCESS_TEAM_DOMAIN": "snowy-cell-0105.cloudflareaccess.com",
+    "ACCESS_AUD": "0439ee780b72e215c04c6d273eff11b7adc1ee963a91365e89b47146583a3c08",
     "LOCAL_DEMO": "false",
   },
   "observability": { "enabled": true, "head_sampling_rate": 1 },
