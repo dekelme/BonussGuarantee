@@ -19,6 +19,7 @@ import { getEvents, getFacilities } from './db';
 import { portfolio } from './portfolio';
 import { deny, requirePermission, type AppContext } from './http';
 import type { Company, Beneficiary, Fronter } from '../shared/domain';
+import { developmentReports } from './development-reports';
 const app = new Hono<AppContext>();
 app.use(
   '/api/*',
@@ -79,6 +80,7 @@ app.route('/api', alerts);
 app.route('/api', agents);
 app.route('/api', history);
 app.route('/api', issuance);
+app.route('/api', developmentReports);
 app.get('/api/bootstrap', async (c) => {
   const [companies, beneficiaries, fronters, facilities] = await Promise.all([
     c.env.DB.prepare('SELECT * FROM companies ORDER BY name').all<Company>(),
@@ -92,7 +94,7 @@ app.get('/api/bootstrap', async (c) => {
     companies: companies.results,
     beneficiaries: beneficiaries.results,
     fronters: fronters.results,
-    facilities,
+    facilities: facilities.filter((f) => f.kind !== 'standalone'),
   });
 });
 app.get('/api/portfolio', async (c) => c.json(await portfolio(c.env.DB)));

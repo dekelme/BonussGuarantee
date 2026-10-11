@@ -21,6 +21,7 @@ import { money, date } from '../lib/format';
 import { Modal, Field, ErrorBox, Loading, Badge, Progress } from '../components/ui';
 import { GuaranteeIndexation } from './Indexation';
 import { GuaranteeAgent } from './AgentCommissions';
+import { NewGuarantee } from './NewGuarantee';
 import { isReleaseAction, releaseEligibleOn } from '../../shared/release';
 import { today } from '../../shared/domain';
 export function GuaranteeDetail({
@@ -53,6 +54,7 @@ export function GuaranteeDetail({
   const [action, setAction] = useState<ChangeInput['action']>();
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [editingDraft, setEditingDraft] = useState(false);
   const g = data?.guarantee;
   const role = bootstrap.user.role;
   const facility = bootstrap.facilities.find((f) => f.id === g?.facilityId);
@@ -60,7 +62,8 @@ export function GuaranteeDetail({
   const actions = g
     ? availableActions(g.status, role).filter(
         (a) =>
-          (a !== 'approve' || canReviewRecord(bootstrap.user, g.createdBy)) &&
+          (!['approve', 'reject', 'sendBack'].includes(a) ||
+            canReviewRecord(bootstrap.user, g.createdBy)) &&
           (a !== 'reviewCommittee' || !!facility?.committeeRequired),
       )
     : [];
@@ -95,6 +98,18 @@ export function GuaranteeDetail({
       setBusy(false);
     }
   }
+  if (editingDraft && g)
+    return (
+      <NewGuarantee
+        bootstrap={bootstrap}
+        initial={g}
+        onClose={() => setEditingDraft(false)}
+        onSaved={() => {
+          setEditingDraft(false);
+          onChanged();
+        }}
+      />
+    );
   return (
     <Modal
       title={g?.number ?? 'כרטיס בקשת ערבות'}
@@ -161,7 +176,14 @@ export function GuaranteeDetail({
                 <>
                   <dl className="details-grid">
                     {[
+                      ['לקוח / בעל מסגרת', g.ownerName ?? g.companyName],
                       ['חברה נערבת', g.companyName],
+                      [
+                        'ענף משק עיקרי',
+                        g.industrySector === 'אחר'
+                          ? (g.industryOther ?? 'אחר')
+                          : (g.industrySector ?? 'לא הוזן'),
+                      ],
                       ['חברה ערבה', g.guarantorName ?? 'לא הוזנה'],
                       ['ח.פ. חברה ערבה', g.guarantorRegistration ?? '—'],
                       ['קבוצה בעסקה', g.groupSnapshot ?? 'לא נשמרה בעת ההקמה (רשומה קודמת)'],
@@ -273,9 +295,7 @@ export function GuaranteeDetail({
                     <Field label="נימוק / תיעוד הפעולה *">
                       <textarea name="reason" required minLength={3} rows={2} />
                     </Field>
-                    {(['payment', 'return', 'claim', 'settleClaim', 'reviewCommittee'].includes(
-                      action,
-                    ) ||
+                    {(['return', 'claim', 'settleClaim', 'reviewCommittee'].includes(action) ||
                       (restrictions && ['approve', 'amend'].includes(action))) && (
                       <Field label="מספר אסמכתה *">
                         <input name="reference" required />
@@ -324,6 +344,13 @@ export function GuaranteeDetail({
               )}
             </div>
             <footer className="detail-footer">
+              {g.status === 'draft' &&
+                can(role, 'write') &&
+                (g.createdBy === bootstrap.user.id || ['admin', 'manager'].includes(role)) && (
+                  <button className="button secondary" onClick={() => setEditingDraft(true)}>
+                    תיקון פרטי הבקשה
+                  </button>
+                )}
               {next && can(role, next === 'approve' ? 'approve' : 'write') && (
                 <button
                   className="button primary"

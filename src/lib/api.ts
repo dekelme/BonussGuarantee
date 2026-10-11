@@ -16,7 +16,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
     );
   return data as T;
 }
-export function useApi<T>(path: string, revision = 0) {
+export function useApi<T>(path: string | null, revision = 0) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -24,6 +24,11 @@ export function useApi<T>(path: string, revision = 0) {
     let current = true;
     setLoading(true);
     setError('');
+    if (!path) {
+      setData(undefined);
+      setLoading(false);
+      return;
+    }
     api<T>(path)
       .then((v) => {
         if (current) setData(v);

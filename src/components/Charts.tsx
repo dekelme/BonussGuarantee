@@ -81,19 +81,31 @@ export function RunoffChart({ data }: { data: Portfolio['runoff'] }) {
     </>
   );
 }
-export function TypeChart({ data, total }: { data: Portfolio['byType']; total: number }) {
+export function DonutChart({
+  data,
+  total,
+  title,
+  formatValue = money,
+  totalLabel = 'סך הכול',
+}: {
+  data: { id: string; name: string; value: number }[];
+  total: number;
+  title: string;
+  formatValue?: (v: number) => string;
+  totalLabel?: string;
+}) {
   const colors = ['#77c6d4', '#efb4c6', '#efdc91', '#a5b7e4', '#b4d1b9', '#bdafd7'];
   let offset = 0;
   return (
     <div className="type-chart">
       <div className="donut">
-        <svg viewBox="0 0 140 140" role="img" aria-label="פילוח ערבויות לפי סוג">
+        <svg viewBox="0 0 140 140" role="img" aria-label={title}>
           <circle cx="70" cy="70" r="52" fill="none" stroke="#f0f4f5" strokeWidth="18" />
           {data.map((d, i) => {
-            const length = total ? (d.amount / total) * 326.72 : 0;
+            const length = total ? (d.value / total) * 326.72 : 0;
             const el = (
               <circle
-                key={d.type}
+                key={d.id}
                 cx="70"
                 cy="70"
                 r="52"
@@ -110,19 +122,31 @@ export function TypeChart({ data, total }: { data: Portfolio['byType']; total: n
           })}
         </svg>
         <div>
-          <strong>{money(total, true)}</strong>
-          <small>סך הקרן בניצול</small>
+          <strong>{formatValue(total)}</strong>
+          <small>{totalLabel}</small>
         </div>
       </div>
       <div className="type-legend">
         {data.map((d, i) => (
-          <div key={d.type}>
+          <div key={d.id}>
             <i style={{ background: colors[i % colors.length] }} />
-            <span>{guaranteeTypes[d.type]}</span>
-            <b>{total ? Math.round((d.amount / total) * 100) : 0}%</b>
+            <span>{d.name}</span>
+            <b>{total ? Math.round((d.value / total) * 100) : 0}%</b>
           </div>
         ))}
       </div>
     </div>
+  );
+}
+
+export function TypeChart({ data, total }: { data: Portfolio['byType']; total: number }) {
+  return (
+    <DonutChart
+      data={data.map((d) => ({ id: d.type, name: guaranteeTypes[d.type], value: d.amount }))}
+      total={total}
+      title="פילוח ערבויות לפי סוג"
+      totalLabel="סך הקרן בניצול"
+      formatValue={(v) => money(v, true)}
+    />
   );
 }

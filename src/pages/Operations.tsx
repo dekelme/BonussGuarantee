@@ -1,3 +1,4 @@
+import { CreditConversionReport } from '../features/CreditConversionReport';
 import { HistoryPanel } from '../features/HistoryPanel';
 import { type Bootstrap, type Portfolio } from '../../shared/domain';
 import { date, money } from '../lib/format';
@@ -54,6 +55,7 @@ export function Reports({
         </div>
       </div>
       <PortfolioAnalytics data={data} />
+      <CreditConversionReport user={bootstrap.user} revision={revision} />
       <section className="panel">
         <SectionHead title="ניצולי קווים" />
         <FacilityRegister user={bootstrap.user} revision={revision} />

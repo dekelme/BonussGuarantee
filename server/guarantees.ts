@@ -26,6 +26,8 @@ import { guaranteeFilters } from './search';
 import { calculateValuation, calculationStatement } from './indexation';
 import { isReleaseAction, releaseEligibleOn } from '../shared/release';
 import { getIssuanceReadiness } from './issuance';
+import { creditClasses } from '../shared/credit-conversion';
+import { defaultAlertOn, industrySectors } from '../shared/development';
 export const guarantees = new Hono<AppContext>();
 guarantees.get('/guarantees', async (c) => {
   const q = c.req.query();
@@ -66,6 +68,17 @@ guarantees.post('/guarantees', async (c) => {
   const user = c.get('user');
   requirePermission(user, 'write');
   const input = requestSchema.parse(await c.req.json());
+  if (!input.industrySector) deny('יש לבחור ענף משק עיקרי', 422);
+  if (input.creditClass && !Object.hasOwn(creditClasses, input.creditClass))
+    deny('סיווג המרה לאשראי אינו תקין', 422);
+  if (input.startsOn < today()) deny('תחילת תוקף ערבות חדשה אינה יכולה להיות בעבר', 422);
+  if (
+    input.industrySector &&
+    !industrySectors.includes(input.industrySector as (typeof industrySectors)[number])
+  )
+    deny('ענף משק לא תקין', 422);
+  if (input.industrySector === 'אחר' && !input.industryOther.trim())
+    deny('יש לפרט את ענף המשק האחר', 422);
   if (input.endsOn < today()) deny('תאריך סיום התוקף אינו יכול להיות בעבר', 422);
   const party = await c.env.DB.prepare(
     'SELECT c.groupName,c.version FROM companies c JOIN beneficiaries b ON b.id=? WHERE c.id=? AND c.active=1 AND b.active=1',
@@ -93,17 +106,85 @@ guarantees.post('/guarantees', async (c) => {
       .first())
   )
     deny('הפרונטר אינו פעיל או לא נמצא', 422);
-  const f = await getFacility(c.env.DB, input.facilityId);
+  const standalone = !input.facilityId;
+  if (standalone && !input.standaloneTerms) deny('יש להגדיר תמחור לעסקה ללא מסגרת', 422);
+  const requestedFacility = input.facilityId ? await getFacility(c.env.DB, input.facilityId) : null;
+  const ownerId = input.ownerId ?? requestedFacility?.companyId ?? input.companyId;
+  if (
+    !(await c.env.DB.prepare('SELECT 1 FROM companies WHERE id=? AND active=1')
+      .bind(ownerId)
+      .first())
+  )
+    deny('בעל המסגרת אינו פעיל', 422);
+  const standaloneId = crypto.randomUUID();
+  const f = standalone
+    ? {
+        id: standaloneId,
+        name: 'ללא מסגרת',
+        companyId: ownerId,
+        companyName: '',
+        limitMinor: input.principalMinor,
+        currency: 'ILS',
+        expiresOn: input.endsOn,
+        status: 'active',
+        minMinor: 1,
+        maxMinor: input.principalMinor,
+        maxDays: 3650,
+        allowedTypes: [input.type],
+        ...input.standaloneTerms!,
+        pricingBasis: 360 as const,
+        activeMinor: 0,
+        reservedMinor: 0,
+        availableMinor: input.principalMinor,
+        exposureMinor: 0,
+        companyIds: [input.companyId],
+        version: 1,
+        kind: 'standalone' as const,
+        committee: null,
+      }
+    : requestedFacility;
   if (!f) deny('מסגרת לא נמצאה', 404);
+  if (!standalone && f.kind === 'standalone') deny('אין להשתמש בעסקה מזדמנת כמסגרת', 422);
+  if (!standalone && ownerId !== f.companyId) deny('המסגרת אינה שייכת ללקוח שנבחר', 422);
+  input.ownerId = ownerId;
+  input.facilityId = f.id;
   const failures = validateFacility(input, f!).filter((v) => !v.pass);
   if (failures.length) deny(failures.map((v) => v.label).join(' · '), 422);
   const id = crypto.randomUUID();
   const pricing = price(input.principalMinor, input.startsOn, input.endsOn, f!, input.type);
-  await c.env.DB.batch(
-    guardedStatements(
+  const standaloneStatements = standalone
+    ? [
+        c.env.DB.prepare(
+          'INSERT INTO facilities(id,name,companyId,limitMinor,expiresOn,minMinor,maxMinor,maxDays,allowedTypes,annualRateBps,minFeeMinor,documentFeeMinor,vatBps,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        ).bind(
+          f.id,
+          f.name,
+          ownerId,
+          f.limitMinor,
+          f.expiresOn,
+          1,
+          f.maxMinor,
+          3650,
+          JSON.stringify(f.allowedTypes),
+          f.annualRateBps,
+          f.minFeeMinor,
+          f.documentFeeMinor,
+          f.vatBps,
+          'standalone',
+        ),
+        c.env.DB.prepare('INSERT INTO facility_companies(facilityId,companyId) VALUES(?,?)').bind(
+          f.id,
+          input.companyId,
+        ),
+      ]
+    : [];
+  await c.env.DB.batch([
+    ...standaloneStatements,
+    ...guardedStatements(
       c.env.DB,
       `SELECT 1 FROM facility_balances WHERE id=? AND version=? AND activeMinor=? AND reservedMinor=?
        AND EXISTS(SELECT 1 FROM companies WHERE id=? AND version=? AND active=1)
+       AND EXISTS(SELECT 1 FROM companies WHERE id=? AND active=1)
        AND EXISTS(SELECT 1 FROM beneficiaries WHERE id=? AND active=1)
        AND (? IS NULL OR EXISTS(SELECT 1 FROM companies WHERE id=? AND version=? AND active=1))
        AND (? IS NULL OR EXISTS(SELECT 1 FROM fronters WHERE id=? AND active=1))`,
@@ -114,6 +195,7 @@ guarantees.post('/guarantees', async (c) => {
         f.reservedMinor,
         input.companyId,
         party.version,
+        ownerId,
         input.beneficiaryId,
         input.guarantorId ?? null,
         input.guarantorId ?? null,
@@ -123,7 +205,7 @@ guarantees.post('/guarantees', async (c) => {
       ],
       [
         c.env.DB.prepare(
-          `INSERT INTO requests(id,facilityId,companyId,beneficiaryId,fronterId,type,principalMinor,indexedMinor,startsOn,endsOn,releaseOn,claimDays,contractNumber,folderUrl,crmReference,notes,pricing,createdBy,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'approval')`,
+          `INSERT INTO requests(id,facilityId,companyId,beneficiaryId,fronterId,type,principalMinor,indexedMinor,startsOn,endsOn,releaseOn,claimDays,contractNumber,folderUrl,crmReference,notes,pricing,createdBy,status,ownerId,outsideCompanyAcknowledged,industrySector,industryOther,creditClass) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'approval',?,?,?,?,?)`,
         ).bind(
           id,
           input.facilityId,
@@ -143,6 +225,11 @@ guarantees.post('/guarantees', async (c) => {
           input.notes,
           JSON.stringify(pricing),
           user.id,
+          ownerId,
+          input.outsideCompanyAcknowledged ? 1 : 0,
+          input.industrySector,
+          input.industryOther,
+          input.creditClass,
         ),
         eventStatement(c.env.DB, {
           entityType: 'guarantee',
@@ -170,13 +257,101 @@ guarantees.post('/guarantees', async (c) => {
           guarantor?.name ?? null,
           guarantor?.registration ?? null,
           groupSnapshot,
-          input.alertOn ?? null,
+          input.alertOn === undefined ? defaultAlertOn(input.endsOn) : input.alertOn,
           id,
         ),
       ],
     ),
-  );
+  ]);
   return c.json({ id }, 201);
+});
+guarantees.post('/guarantees/:id/draft', async (c) => {
+  const user = c.get('user');
+  requirePermission(user, 'write');
+  const id = c.req.param('id');
+  const g = await getGuarantee(c.env.DB, id);
+  if (!g) deny('הבקשה לא נמצאה', 404);
+  if (
+    g.status !== 'draft' ||
+    (g.createdBy !== user.id && !['admin', 'manager'].includes(user.role))
+  )
+    deny('ניתן לערוך רק טיוטה שהוחזרה אליך', 403);
+  const raw = await c.req.json();
+  const version = Number(raw.version);
+  if (version !== g.version) deny('הרשומה השתנתה. יש לרענן', 409);
+  const x = requestSchema.parse({ ...g, ...raw, facilityId: g.facilityId });
+  if (
+    x.industrySector &&
+    !industrySectors.includes(x.industrySector as (typeof industrySectors)[number])
+  )
+    deny('ענף משק אינו תקין', 422);
+  if (x.industrySector === 'אחר' && !x.industryOther.trim()) deny('יש לפרט את ענף המשק האחר', 422);
+  if (x.creditClass && !Object.hasOwn(creditClasses, x.creditClass))
+    deny('סיווג המרה לאשראי אינו תקין', 422);
+  if (x.groupOverride !== g.groupSnapshot && x.groupOverride)
+    deny('שינוי שיוך קבוצתי דורש טיפול נפרד בכרטיס הבקשה', 422);
+  if (
+    x.companyId !== g.companyId ||
+    x.ownerId !== g.ownerId ||
+    x.beneficiaryId !== g.beneficiaryId ||
+    x.guarantorId !== g.guarantorId ||
+    x.fronterId !== g.fronterId
+  )
+    deny('לא ניתן לשנות צדדים בטיוטה קיימת. יש לפתוח בקשה חדשה', 422);
+  const f = await getFacility(c.env.DB, g.facilityId);
+  if (!f) deny('מסגרת לא נמצאה', 404);
+  if (f.kind === 'standalone' && x.principalMinor !== g.principalMinor)
+    deny('שינוי סכום עסקה ללא מסגרת מחייב בקשה חדשה', 422);
+  const failures = validateFacility(x, f).filter((v) => !v.pass);
+  if (failures.length) deny(failures.map((v) => v.label).join(' · '), 422);
+  const pricing = price(x.principalMinor, x.startsOn, x.endsOn, f, x.type);
+  const valuation =
+    x.principalMinor !== g.principalMinor
+      ? await calculateValuation(c.env.DB, id, x.principalMinor)
+      : undefined;
+  await c.env.DB.batch(
+    guardedStatements(
+      c.env.DB,
+      'SELECT 1 FROM facility_balances WHERE id=? AND version=? AND activeMinor=? AND reservedMinor=?',
+      [f.id, f.version, f.activeMinor, f.reservedMinor],
+      versionedStatements(c.env.DB, 'requests', id, version, [
+        c.env.DB.prepare(
+          'UPDATE requests SET type=?,principalMinor=?,indexedMinor=?,startsOn=?,endsOn=?,releaseOn=?,claimDays=?,contractNumber=?,folderUrl=?,crmReference=?,notes=?,pricing=?,alertOn=?,industrySector=?,industryOther=?,creditClass=?,version=version+1 WHERE id=?',
+        ).bind(
+          x.type,
+          x.principalMinor,
+          valuation?.indexedMinor ?? g.indexedMinor,
+          x.startsOn,
+          x.endsOn,
+          x.releaseOn,
+          x.claimDays,
+          x.contractNumber,
+          x.folderUrl,
+          x.crmReference,
+          x.notes,
+          JSON.stringify(pricing),
+          x.alertOn === undefined ? defaultAlertOn(x.endsOn) : x.alertOn,
+          x.industrySector,
+          x.industryOther,
+          x.creditClass,
+          id,
+        ),
+        ...(valuation?.parts.length
+          ? [calculationStatement(c.env.DB, id, x.principalMinor, valuation, user.id)]
+          : []),
+        eventStatement(c.env.DB, {
+          entityType: 'guarantee',
+          entityId: id,
+          actor: user.id,
+          action: 'תיקון טיוטה שהוחזרה',
+          before: g,
+          after: { ...x, pricing },
+          reason: 'תיקון לפני הגשה חוזרת לאישור',
+        }),
+      ]),
+    ),
+  );
+  return c.json({ id });
 });
 guarantees.post('/guarantees/:id/actions', async (c) => {
   const user = c.get('user');
@@ -192,17 +367,17 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
   } catch (e) {
     deny((e as Error).message, 403);
   }
-  if (input.action === 'approve' && !canReviewRecord(user, g.createdBy))
+  if (
+    ['approve', 'reject', 'sendBack'].includes(input.action) &&
+    !canReviewRecord(user, g.createdBy)
+  )
     deny('אישור הבקשה נדרש ממשתמש אחר מיוצר הבקשה', 403);
   if (input.action === 'issue') {
     const readiness = await getIssuanceReadiness(c.env.DB, id);
     if (!readiness?.wordingApproved || !readiness.evidenceId)
       deny('יש להשלים אישור נוסח וקישור למסמך החתום בלשונית נוסח והנפקה', 422);
   }
-  if (
-    ['payment', 'return', 'claim', 'settleClaim'].includes(input.action) &&
-    !input.reference.trim()
-  )
+  if (['return', 'claim', 'settleClaim'].includes(input.action) && !input.reference.trim())
     deny('נדרשת אסמכתה לפעולה', 422);
   const businessDate = today();
   if (isReleaseAction(input.action) && businessDate < releaseEligibleOn(g))
@@ -250,7 +425,7 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
     checkedFacility = f;
   }
   // Expiry does not imply release; claimed guarantees retain capacity until a reviewed release.
-  const releasedAt = ['return', 'settleClaim', 'cancel'].includes(input.action)
+  const releasedAt = ['return', 'settleClaim', 'cancel', 'reject'].includes(input.action)
     ? new Date().toISOString()
     : g.releasedAt;
   const externalNumber = input.action === 'external' ? input.externalNumber! : g.externalNumber;
@@ -264,8 +439,10 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
     releasedAt,
     externalNumber,
     indexedMinor: valuation?.indexedMinor ?? g.indexedMinor,
-    approvedBy: input.action === 'approve' ? user.id : g.approvedBy,
-    paymentReference: input.action === 'payment' ? input.reference : g.paymentReference,
+    approvedBy:
+      input.action === 'approve' ? user.id : input.action === 'sendBack' ? null : g.approvedBy,
+    paymentReference:
+      input.action === 'payment' ? input.reference || input.reason : g.paymentReference,
     version: g.version + 1,
     committeeApprovalId,
     committeeReviewReference,

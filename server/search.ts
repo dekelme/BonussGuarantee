@@ -3,6 +3,8 @@ import { z } from 'zod';
 export function guaranteeFilters(q: Record<string, string>) {
   const conditions: string[] = [],
     bindings: (string | number)[] = [];
+  if (q.issuedOnly === 'true') conditions.push('g.number IS NOT NULL');
+  if (q.fronterMode === 'external') conditions.push('r.fronterId IS NOT NULL');
   if (q.search) {
     conditions.push(
       '(g.number LIKE ? OR r.externalNumber LIKE ? OR c.name LIKE ? OR c.registration LIKE ? OR b.name LIKE ? OR r.contractNumber LIKE ?)',

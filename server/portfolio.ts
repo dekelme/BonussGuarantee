@@ -18,7 +18,13 @@ export function summarize(
   const sum = (items: Guarantee[], key: 'principalMinor' | 'indexedMinor') =>
     items.reduce((s, g) => s + g[key], 0);
   const activeMinor = sum(live, 'principalMinor');
-  const activeFacilities = facilities.filter((f) => f.status === 'active' && f.expiresOn >= asOf);
+  const activeFacilities = facilities.filter(
+    (f) =>
+      f.kind !== 'standalone' &&
+      f.status === 'active' &&
+      f.expiresOn >= asOf &&
+      (!f.startsOn || f.startsOn <= asOf),
+  );
   const totalFacilitiesMinor = activeFacilities.reduce((s, f) => s + f.limitMinor, 0);
   const reservedMinor = sum(
     pending.filter((g) => g.status !== 'draft'),
@@ -75,7 +81,7 @@ export function summarize(
       alerts.push({
         id: `payment:${g.id}:${g.version}`,
         entityId: g.id,
-        title: 'ממתינה לאסמכתת תשלום',
+        title: 'ממתינה לקליטת תשלום',
         detail: `${g.companyName} · ${id}`,
         severity: 'info',
         dueOn: asOf,
@@ -93,6 +99,17 @@ export function summarize(
       });
   }
   for (const f of facilities) {
+    if (f.kind === 'standalone') continue;
+    if (f.status === 'draft' && f.startsOn && f.startsOn < asOf)
+      alerts.push({
+        id: `facility-start:${f.id}:${f.version}`,
+        entityId: f.id,
+        title: 'מסגרת בדיעבד ממתינה לאישור מנהל',
+        detail: f.name,
+        severity: 'warning',
+        dueOn: asOf,
+        owner: 'מנהל עסקי',
+      });
     if (!['active', 'renewal'].includes(f.status)) continue;
     if ((f.activeMinor + f.reservedMinor) / f.limitMinor >= 0.85)
       alerts.push({
@@ -183,6 +200,21 @@ export async function portfolio(db: D1Database) {
       .all<{ requestId: string; message: string; occurredAt: string }>(),
     issuanceAlerts(db, result.asOf),
   ]);
+  const returned = await db
+    .prepare(
+      `SELECT r.id,r.version,u.name owner,e.reason FROM requests r JOIN users u ON u.id=r.createdBy JOIN events e ON e.entityId=r.id AND e.action='החזרה ליוצר הבקשה לתיקון' WHERE r.status='draft' AND e.rowid=(SELECT MAX(newer.rowid) FROM events newer WHERE newer.entityId=r.id AND newer.action='החזרה ליוצר הבקשה לתיקון')`,
+    )
+    .all<{ id: string; version: number; owner: string; reason: string }>();
+  for (const item of returned.results)
+    result.alerts.push({
+      id: `returned-for-edit:${item.id}:${item.version}`,
+      entityId: item.id,
+      title: 'בקשה הוחזרה לתיקון',
+      detail: item.reason,
+      severity: 'warning',
+      dueOn: result.asOf,
+      owner: item.owner,
+    });
   result.alerts.push(...issuance);
   for (const x of collateral.results)
     result.alerts.push({

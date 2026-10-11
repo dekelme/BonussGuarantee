@@ -16,6 +16,8 @@ import { api, useApi } from '../lib/api';
 import { money, date } from '../lib/format';
 import { Modal, Loading, ErrorBox, Empty, Field } from '../components/ui';
 import { GuaranteeTable } from '../components/GuaranteeTable';
+import { MoneyInput } from '../components/MoneyInput';
+import { CompanySelection } from '../components/CompanySelection';
 import { PricingRules } from './PricingRules';
 import { PortfolioAnalytics } from '../components/PortfolioAnalytics';
 interface Collateral {
@@ -149,6 +151,7 @@ export function FacilityDetail({
                             `${data.analytics.durationYears.toFixed(2)} שנים · ${date(data.analytics.asOf)}`,
                           ],
                           ['סכום מבוטח', money(f.insuredMinor ?? 0)],
+                          ['תחילת המסגרת', date(f.startsOn ?? '')],
                           ['תוקף', date(f.expiresOn)],
                           [
                             'סטטוס',
@@ -242,7 +245,13 @@ export function FacilityDetail({
                   </>
                 ))}
               {tab === 'pricing' && !edit && (
-                <PricingRules key={f.version} facility={f} editable={editable} onSaved={changed} />
+                <PricingRules
+                  key={f.version}
+                  facility={f}
+                  editable={editable}
+                  admin={bootstrap.user.role === 'admin'}
+                  onSaved={changed}
+                />
               )}
               {tab === 'overview' && !edit && <PortfolioAnalytics data={data.analytics} />}
               {tab === 'guarantees' && (
@@ -363,13 +372,14 @@ function FacilityEditor({
   onSaved: () => void;
   onCancel: () => void;
 }) {
+  const [primaryId, setPrimaryId] = useState(f.companyId);
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget),
       s = (key: string) => String(form.get(key) ?? ''),
-      n = (key: string) => Number(form.get(key));
+      n = (key: string) => Number(String(form.get(key) ?? '').replaceAll(',', ''));
     setBusy(true);
     try {
       await api(`/facilities/${f.id}`, {
@@ -380,6 +390,8 @@ function FacilityEditor({
         limitMinor: Math.round(n('limitMinor') * 100),
         insuredMinor: Math.round(n('insuredMinor') * 100),
         expiresOn: s('expiresOn'),
+        startsOn: s('startsOn') || null,
+        startApprovalReason: s('startApprovalReason'),
         status: s('status'),
         minMinor: Math.round(n('minMinor') * 100),
         maxMinor: Math.round(n('maxMinor') * 100),
@@ -408,7 +420,7 @@ function FacilityEditor({
           <input name="name" defaultValue={f.name} required />
         </Field>
         <Field label="לווה ראשי">
-          <select name="companyId" defaultValue={f.companyId}>
+          <select name="companyId" value={primaryId} onChange={(e) => setPrimaryId(e.target.value)}>
             {bootstrap.companies.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -431,6 +443,12 @@ function FacilityEditor({
             ))}
           </select>
         </Field>
+        <Field label="תחילת המסגרת">
+          <input type="date" name="startsOn" defaultValue={f.startsOn ?? ''} />
+        </Field>
+        <Field label="נימוק / אישור תחילה בדיעבד">
+          <input name="startApprovalReason" defaultValue={f.startApprovalReason ?? ''} />
+        </Field>
         <Field label="תוקף">
           <input type="date" name="expiresOn" defaultValue={f.expiresOn} required />
         </Field>
@@ -448,29 +466,27 @@ function FacilityEditor({
           ] as const
         ).map(([name, label, value]) => (
           <Field key={name} label={label}>
-            <input
-              name={name}
-              type="number"
-              min="0"
-              step={name === 'maxDays' ? '1' : '.01'}
-              defaultValue={value}
-              required
-            />
+            {name.endsWith('Minor') ? (
+              <MoneyInput name={name} defaultValue={value} required />
+            ) : (
+              <input
+                name={name}
+                type="number"
+                min="0"
+                step={name === 'maxDays' ? '1' : '.01'}
+                defaultValue={value}
+                required
+              />
+            )}
           </Field>
         ))}
         <fieldset className="span-2">
           <legend>חברות מורשות</legend>
-          {bootstrap.companies.map((c) => (
-            <label className="check-option" key={c.id}>
-              <input
-                name="companyIds"
-                value={c.id}
-                type="checkbox"
-                defaultChecked={f.companyIds.includes(c.id)}
-              />
-              {c.name}
-            </label>
-          ))}
+          <CompanySelection
+            companies={bootstrap.companies}
+            primaryId={primaryId}
+            selected={f.companyIds}
+          />
         </fieldset>
         <fieldset className="span-2">
           <legend>סוגי ערבויות מותרים</legend>

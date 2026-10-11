@@ -139,14 +139,15 @@ async function prepareExternalIssuance(id: string, operator: string, approver: s
   return { draftId, reviewId, signedId, version };
 }
 const input = {
+  industrySector: 'בינוי ונדל״ן',
   companyId: 'c',
   facilityId: 'f',
   beneficiaryId: 'b',
   type: 'performance',
   principalMinor: 100000,
-  startsOn: '2026-10-04',
-  endsOn: '2027-10-04',
-  releaseOn: '2027-10-04',
+  startsOn: today(),
+  endsOn: new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
+  releaseOn: new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
   claimDays: 0,
   fronterId: null,
   contractNumber: 'API-TEST',
@@ -517,11 +518,9 @@ describe('Authenticated application integration', () => {
       ).status,
     ).toBe(200);
     const yesterday = new Date(Date.parse(today()) - 86400000).toISOString().slice(0, 10);
-    db.prepare('UPDATE requests SET endsOn=?,releaseOn=?,claimDays=0 WHERE id=?').run(
-      yesterday,
-      yesterday,
-      id,
-    );
+    db.prepare(
+      "UPDATE requests SET startsOn='2020-01-01',endsOn=?,releaseOn=?,claimDays=0 WHERE id=?",
+    ).run(yesterday, yesterday, id);
     expect(
       (
         await request(
@@ -1650,11 +1649,9 @@ describe('Authenticated application integration', () => {
       );
     expect((await action('claim', 4)).status).toBe(200);
     const yesterday = new Date(Date.parse(today()) - 86400000).toISOString().slice(0, 10);
-    db.prepare('UPDATE requests SET endsOn=?,releaseOn=?,claimDays=1 WHERE id=?').run(
-      yesterday,
-      yesterday,
-      id,
-    );
+    db.prepare(
+      "UPDATE requests SET startsOn='2020-01-01',endsOn=?,releaseOn=?,claimDays=1 WHERE id=?",
+    ).run(yesterday, yesterday, id);
     expect((await action('settleClaim', 5)).status).toBe(422);
     expect(db.prepare('SELECT activeMinor FROM facility_balances').get()?.activeMinor).toBe(100000);
     expect(() =>
@@ -1703,5 +1700,323 @@ describe('Authenticated application integration', () => {
       version: 2,
     });
     expect(db.prepare('SELECT COUNT(*) n FROM facility_companies').get()?.n).toBe(1);
+  });
+});
+
+describe('Development comments integration', () => {
+  it('opens standalone deals without consuming or exposing a client credit facility', async () => {
+    const cookie = await login('operator');
+    const response = await request(
+      '/guarantees',
+      {
+        ...input,
+        facilityId: '',
+        ownerId: 'c',
+        standaloneTerms: {
+          annualRateBps: 150,
+          minFeeMinor: 0,
+          documentFeeMinor: 100,
+          vatBps: 1800,
+        },
+      },
+      cookie,
+    );
+    expect(response.status, await response.clone().text()).toBe(201);
+    const { id } = (await response.json()) as { id: string };
+    const detail = (await (await request(`/guarantees/${id}`, undefined, cookie)).json()) as {
+      guarantee: { facilityKind: string; pricing: { basis: number } };
+    };
+    expect(detail.guarantee.facilityKind).toBe('standalone');
+    expect(detail.guarantee.pricing.basis).toBe(360);
+    expect(
+      db.prepare("SELECT reservedMinor FROM facility_balances WHERE id='f'").get()?.reservedMinor,
+    ).toBe(0);
+    expect(
+      ((await (await request('/facilities', undefined, cookie)).json()) as { total: number }).total,
+    ).toBe(1);
+    expect(
+      ((await (await request('/bootstrap', undefined, cookie)).json()) as { facilities: unknown[] })
+        .facilities,
+    ).toHaveLength(1);
+  });
+  it('requires explicit acknowledgment for an unrelated guaranteed company and preserves capacity ownership', async () => {
+    db.exec(
+      "INSERT INTO companies(id,name,registration,groupName,industry) VALUES('outsider','Other','999999999','Other','trade')",
+    );
+    const cookie = await login('operator');
+    const deal = { ...input, ownerId: 'c', companyId: 'outsider' };
+    expect((await request('/guarantees', deal, cookie)).status).toBe(422);
+    const r = await request('/guarantees', { ...deal, outsideCompanyAcknowledged: true }, cookie);
+    expect(r.status, await r.clone().text()).toBe(201);
+    const { id } = (await r.json()) as { id: string };
+    expect(
+      db
+        .prepare('SELECT ownerId,companyId,outsideCompanyAcknowledged FROM requests WHERE id=?')
+        .get(id),
+    ).toEqual({ ownerId: 'c', companyId: 'outsider', outsideCompanyAcknowledged: 1 });
+    expect(
+      db.prepare("SELECT reservedMinor FROM facility_balances WHERE id='f'").get()?.reservedMinor,
+    ).toBe(input.principalMinor);
+    expect(
+      db.prepare("SELECT COUNT(*) n FROM facility_companies WHERE companyId='outsider'").get()?.n,
+    ).toBe(0);
+  });
+  it('blocks new guarantee starts in the past and defaults the alert to one calendar month before expiry', async () => {
+    const cookie = await login('operator');
+    const past = new Date(Date.parse(today()) - 86400000).toISOString().slice(0, 10);
+    expect((await request('/guarantees', { ...input, startsOn: past }, cookie)).status).toBe(422);
+    const r = await request(
+      '/guarantees',
+      { ...input, endsOn: '2027-03-31', releaseOn: '2027-03-31' },
+      cookie,
+    );
+    expect(r.status).toBe(201);
+    const { id } = (await r.json()) as { id: string };
+    expect(db.prepare('SELECT alertOn FROM requests WHERE id=?').get(id)?.alertOn).toBe(
+      '2027-02-28',
+    );
+  });
+  it('keeps a manually cleared alert empty and rejects acknowledgment strings', async () => {
+    const operator = await login('operator');
+    expect(
+      (await request('/guarantees', { ...input, outsideCompanyAcknowledged: 'false' }, operator))
+        .status,
+    ).toBe(422);
+    const r = await request('/guarantees', { ...input, alertOn: null }, operator);
+    expect(r.status).toBe(201);
+    const { id } = (await r.json()) as { id: string };
+    expect(db.prepare('SELECT alertOn FROM requests WHERE id=?').get(id)?.alertOn).toBeNull();
+  });
+  it('lets operators and approvers open facilities, holds backdated starts for manager approval, and blocks viewers', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver'),
+      viewer = await login('viewer'),
+      manager = await login('manager');
+    const base = (await (await request('/bootstrap', undefined, operator)).json()) as {
+      facilities: Record<string, unknown>[];
+    };
+    const old = new Date(Date.parse(today()) - 86400000).toISOString().slice(0, 10);
+    expect(
+      (await request('/facilities', { ...base.facilities[0], name: 'No permission' }, viewer))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await request(
+          '/facilities',
+          { ...base.facilities[0], name: 'Approver line', startsOn: today() },
+          approver,
+        )
+      ).status,
+    ).toBe(201);
+    const r = await request(
+      '/facilities',
+      {
+        ...base.facilities[0],
+        name: 'Backdated',
+        startsOn: old,
+        startApprovalReason: 'Documented effective date',
+      },
+      operator,
+    );
+    expect(r.status, await r.clone().text()).toBe(201);
+    const { id } = (await r.json()) as { id: string };
+    expect(db.prepare('SELECT status FROM facilities WHERE id=?').get(id)?.status).toBe('draft');
+    const detail = (await (await request(`/facilities/${id}`, undefined, manager)).json()) as {
+      facility: Record<string, unknown>;
+    };
+    expect(
+      (
+        await request(
+          `/facilities/${id}`,
+          {
+            ...detail.facility,
+            insuredMinor: 0,
+            underwritingNotes: '',
+            status: 'active',
+            reason: 'Manager approves documented start',
+          },
+          manager,
+        )
+      ).status,
+    ).toBe(200);
+    expect(db.prepare('SELECT status,startApprovedBy FROM facilities WHERE id=?').get(id)).toEqual({
+      status: 'active',
+      startApprovedBy: 'manager',
+    });
+  });
+  it('limits day-basis changes to administrators and retains document tiers on older pricing payloads', async () => {
+    const manager = await login('manager'),
+      admin = await login('admin');
+    const body = {
+      version: 1,
+      reason: 'pricing change',
+      rules: [],
+      basis: 365,
+      utilizationTiming: 'after',
+    };
+    expect((await request('/facilities/f/pricing', body, manager)).status).toBe(403);
+    expect(
+      (
+        await request(
+          '/facilities/f/pricing',
+          { ...body, documentFeeTiers: [{ upToMinor: null, rateBps: 22 }] },
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+    expect((await request('/facilities/f/pricing', { ...body, version: 2 }, manager)).status).toBe(
+      200,
+    );
+    expect(
+      JSON.parse(
+        String(
+          db.prepare("SELECT documentFeeTiers FROM facilities WHERE id='f'").get()
+            ?.documentFeeTiers,
+        ),
+      ),
+    ).toEqual([{ upToMinor: null, rateBps: 22 }]);
+  });
+  it('returns requests to their creator for editing and resubmission, and accepts payment without a reference number', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver');
+    const { id } = (await (await request('/guarantees', input, operator)).json()) as { id: string };
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          { action: 'sendBack', version: 1, reason: 'Correct contract details' },
+          approver,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      db.prepare("SELECT reservedMinor FROM facility_balances WHERE id='f'").get()?.reservedMinor,
+    ).toBe(0);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/draft`,
+          { ...input, ownerId: 'c', version: 2, contractNumber: 'Corrected contract' },
+          approver,
+        )
+      ).status,
+    ).toBe(403);
+    const edit = await request(
+      `/guarantees/${id}/draft`,
+      { ...input, ownerId: 'c', version: 2, contractNumber: 'Corrected contract' },
+      operator,
+    );
+    expect(edit.status, await edit.clone().text()).toBe(200);
+    for (const [action, version, cookie] of [
+      ['submit', 3, operator],
+      ['approve', 4, approver],
+      ['payment', 5, operator],
+    ] as const)
+      expect(
+        (
+          await request(
+            `/guarantees/${id}/actions`,
+            { action, version, reason: 'Documented review and payment' },
+            cookie,
+          )
+        ).status,
+      ).toBe(200);
+    expect(
+      db.prepare('SELECT status,contractNumber,paymentReference FROM requests WHERE id=?').get(id),
+    ).toEqual({
+      status: 'ready',
+      contractNumber: 'Corrected contract',
+      paymentReference: 'Documented review and payment',
+    });
+  });
+  it('lets an approver reject a request with a reason and releases the pending reservation', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver');
+    const { id } = (await (await request('/guarantees', input, operator)).json()) as { id: string };
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          { action: 'reject', version: 1, reason: 'Insufficient documents' },
+          approver,
+        )
+      ).status,
+    ).toBe(200);
+    expect(db.prepare('SELECT status FROM requests WHERE id=?').get(id)?.status).toBe('cancelled');
+    expect(
+      db.prepare("SELECT reservedMinor FROM facility_balances WHERE id='f'").get()?.reservedMinor,
+    ).toBe(0);
+  });
+  it('stores fronter terms, counts actual issuances and excludes unissued requests from the fronter list', async () => {
+    const admin = await login('admin');
+    const r = await request(
+      '/fronters',
+      { name: 'Partner bank', limitMinor: 2000000, annualRateBps: 120, documentFeeMinor: 15000 },
+      admin,
+    );
+    expect(r.status).toBe(201);
+    const { id: fronterId } = (await r.json()) as { id: string };
+    const { id } = (await (
+      await request('/guarantees', { ...input, fronterId }, admin)
+    ).json()) as { id: string };
+    expect(
+      (
+        (await (
+          await request('/guarantees?issuedOnly=true&fronterMode=external', undefined, admin)
+        ).json()) as { total: number }
+      ).total,
+    ).toBe(0);
+    for (const [action, version] of [
+      ['approve', 1],
+      ['payment', 2],
+    ] as const)
+      expect(
+        (
+          await request(
+            `/guarantees/${id}/actions`,
+            { action, version, reason: 'Admin review' },
+            admin,
+          )
+        ).status,
+      ).toBe(200);
+    await prepareExternalIssuance(id, admin, admin);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          { action: 'issue', version: 3, reason: 'Signed externally' },
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+    expect(await (await request('/analytics/fronters', undefined, admin)).json()).toEqual([
+      { id: fronterId, name: 'Partner bank', value: 1 },
+    ]);
+    expect(
+      (
+        (await (
+          await request('/guarantees?issuedOnly=true&fronterMode=external', undefined, admin)
+        ).json()) as { total: number }
+      ).total,
+    ).toBe(1);
+  });
+  it('reports unclassified exposures explicitly and computes manual CCF classifications with audited insurance amounts', async () => {
+    const admin = await login('admin'),
+      operator = await login('operator');
+    const report = (await (
+      await request('/reports/credit-conversion', undefined, admin)
+    ).json()) as { unclassifiedCount: number; convertedMinor: number };
+    expect(report.unclassifiedCount).toBe(1);
+    expect(report.convertedMinor).toBe(0);
+    const body = { version: 1, creditClass: 'commitment_short', reason: 'Classification evidence' };
+    expect((await request('/credit-conversion/facility/f', body, operator)).status).toBe(403);
+    expect((await request('/credit-conversion/facility/f', body, admin)).status).toBe(200);
+    expect((await request('/credit-conversion/facility/f', body, admin)).status).toBe(409);
+    const after = (await (
+      await request('/reports/credit-conversion', undefined, admin)
+    ).json()) as { unclassifiedCount: number; convertedMinor: number };
+    expect(after.unclassifiedCount).toBe(0);
+    expect(after.convertedMinor).toBe(200000);
   });
 });

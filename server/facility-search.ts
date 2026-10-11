@@ -3,7 +3,7 @@ import { facilityViewSchema } from '../shared/facility-view';
 /** SQL identifiers are fixed here; query-string values are only bound parameters. */
 export function facilitySearch(raw: Record<string, string>) {
   const q = facilityViewSchema.parse(raw);
-  const conditions: string[] = [];
+  const conditions: string[] = ["f.kind='credit'"];
   const bindings: (string | number)[] = [];
   if (q.search) {
     conditions.push(

@@ -4,18 +4,26 @@ import { Plus, Search, Building2, Landmark } from 'lucide-react';
 import { can, type Bootstrap, type Company, type Beneficiary } from '../../shared/domain';
 import { DirectoryEditor } from '../features/DirectoryEditor';
 import { money } from '../lib/format';
+import { DonutChart } from '../components/Charts';
+import { useApi } from '../lib/api';
 import { Empty } from '../components/ui';
 export function Directories({
   kind,
   bootstrap,
   onNew,
   onChanged,
+  revision,
 }: {
   kind: 'companies' | 'beneficiaries';
   bootstrap: Bootstrap;
   onNew: () => void;
   onChanged: () => void;
+  revision: number;
 }) {
+  const totals = useApi<{ id: string; name: string; value: number }[]>(
+    kind === 'beneficiaries' ? '/analytics/beneficiaries' : null,
+    revision,
+  );
   const [search, setSearch] = useQueryState(`${kind}.search`, '');
   const [editing, setEditing] = useState<Company | Beneficiary>();
   const rows = bootstrap[kind].filter((x) => `${x.name} ${x.registration}`.includes(search));
@@ -38,6 +46,16 @@ export function Directories({
           </button>
         )}
       </div>
+      {kind === 'beneficiaries' && totals.data && (
+        <section className="panel">
+          <h2>חמשת המוטבים הגדולים לפי חשיפה משוערכת שטרם שוחררה</h2>
+          <DonutChart
+            data={totals.data}
+            total={totals.data.reduce((n, r) => n + r.value, 0)}
+            title="חשיפה לפי מוטב"
+          />
+        </section>
+      )}
       <section className="panel">
         <div className="filter-toolbar">
           <label className="search-field">

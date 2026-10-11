@@ -3,6 +3,58 @@ import { guaranteeTypes, statuses, type Guarantee, type Facility } from '../../s
 import { actualUtilization, committedUtilization } from '../../shared/facility-view';
 import { releaseEligibleOn } from '../../shared/release';
 import type { CommissionEntry } from '../../shared/agents';
+import { creditClasses, type CreditClass, type CreditReport } from '../../shared/credit-conversion';
+export async function exportCreditConversion(data: CreditReport) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('המרה לאשראי', {
+    views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }],
+  });
+  sheet.columns = [
+    { header: 'מועד הדוח', key: 'asOf', width: 18 },
+    { header: 'רשומה', key: 'name', width: 28 },
+    { header: 'סוג חשיפה', key: 'kind', width: 22 },
+    { header: 'חברה', key: 'companyName', width: 30 },
+    { header: 'סיווג', key: 'classification', width: 55 },
+    { header: 'מקדם %', key: 'rate', width: 15 },
+    { header: 'חשיפה בש״ח', key: 'exposure', width: 22 },
+    { header: 'כיסוי ביטוחי מוכר בש״ח (10%)', key: 'insured', width: 30 },
+    { header: 'לאחר המרה בש״ח', key: 'converted', width: 22 },
+    { header: 'מצב סיווג', key: 'status', width: 22 },
+    { header: 'מקור', key: 'source', width: 60 },
+  ];
+  for (const r of data.rows)
+    sheet.addRow({
+      ...r,
+      asOf: data.asOf,
+      kind: r.kind === 'facility' ? 'יתרת מסגרת לא מנוצלת' : 'ערבות',
+      classification: creditClasses[r.creditClass as CreditClass]?.name ?? 'לא סווג',
+      rate:
+        creditClasses[r.creditClass as CreditClass]?.bps !== undefined
+          ? creditClasses[r.creditClass as CreditClass].bps / 100
+          : null,
+      exposure: r.exposureMinor / 100,
+      insured: r.insuredMinor / 100,
+      converted: r.convertedMinor === null ? null : r.convertedMinor / 100,
+      status: r.convertedMinor === null ? 'דורש סיווג / תיקון' : 'סווג',
+      source: 'טבלת טיוטת 26.7.2026 המצורפת להערות; התחולה טרם אומתה',
+    });
+  sheet.addRow({
+    name: 'סך חשיפה מסווגת',
+    converted: data.convertedMinor / 100,
+    exposure: (data.exposureMinor - data.unclassifiedMinor) / 100,
+    status: data.unclassifiedCount ? 'דוח חלקי' : '',
+  });
+  sheet.addRow({
+    name: 'חשיפה שלא חושבה',
+    exposure: data.unclassifiedMinor / 100,
+    status: `${data.unclassifiedCount} רשומות`,
+  });
+  await downloadWorkbook(workbook, sheet, 'credit-conversion', [
+    'exposure',
+    'insured',
+    'converted',
+  ]);
+}
 export async function exportGuarantees(rows: Guarantee[]) {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('ערבויות', {
@@ -11,6 +63,8 @@ export async function exportGuarantees(rows: Guarantee[]) {
   sheet.columns = [
     { header: 'מספר ערבות', key: 'number', width: 20 },
     { header: 'חברה', key: 'company', width: 30 },
+    { header: 'לקוח / בעל מסגרת', key: 'owner', width: 30 },
+    { header: 'ענף משק עיקרי', key: 'industry', width: 30 },
     { header: 'מוטב', key: 'beneficiary', width: 30 },
     { header: 'סוג', key: 'type', width: 18 },
     { header: 'סטטוס', key: 'status', width: 22 },
@@ -29,6 +83,8 @@ export async function exportGuarantees(rows: Guarantee[]) {
     sheet.addRow({
       number: g.number ?? 'בקשה',
       company: g.companyName,
+      owner: g.ownerName ?? '',
+      industry: g.industrySector === 'אחר' ? (g.industryOther ?? 'אחר') : (g.industrySector ?? ''),
       beneficiary: g.beneficiaryName,
       type: guaranteeTypes[g.type],
       status: statuses[g.status],

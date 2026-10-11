@@ -19,7 +19,7 @@ export function Facilities({
           <h1>מסגרות ערבויות</h1>
           <p>תנאים, תמחור, בטוחות ואישורי ועדה</p>
         </div>
-        {can(bootstrap.user.role, 'sensitive') && (
+        {can(bootstrap.user.role, 'write') && (
           <button className="button primary" onClick={onNew}>
             <Plus size={16} />
             מסגרת חדשה

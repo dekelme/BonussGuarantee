@@ -4,6 +4,11 @@ import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import { can, companySchema, beneficiarySchema, type User } from '../shared/domain';
 import { eventStatement, versionedStatements } from './db';
+const fronterTerms = {
+  limitMinor: z.number().int().nonnegative().default(0),
+  annualRateBps: z.number().int().min(0).max(10000).default(0),
+  documentFeeMinor: z.number().int().nonnegative().default(0),
+};
 export const directories = new Hono<{ Bindings: Env; Variables: { user: User } }>();
 for (const kind of ['companies', 'beneficiaries'] as const) {
   directories.post(`/${kind}/:id`, async (c) => {
@@ -53,10 +58,14 @@ for (const kind of ['companies', 'beneficiaries'] as const) {
 directories.post('/fronters', async (c) => {
   if (!can(c.get('user').role, 'admin'))
     throw new HTTPException(403, { message: 'ניהול פרונטרים דורש מנהל מערכת' });
-  const input = z.object({ name: z.string().trim().min(2).max(200) }).parse(await c.req.json()),
+  const input = z
+      .object({ name: z.string().trim().min(2).max(200), ...fronterTerms })
+      .parse(await c.req.json()),
     id = crypto.randomUUID();
   await c.env.DB.batch([
-    c.env.DB.prepare('INSERT INTO fronters(id,name) VALUES(?,?)').bind(id, input.name),
+    c.env.DB.prepare(
+      'INSERT INTO fronters(id,name,limitMinor,annualRateBps,documentFeeMinor) VALUES(?,?,?,?,?)',
+    ).bind(id, input.name, input.limitMinor, input.annualRateBps, input.documentFeeMinor),
     eventStatement(c.env.DB, {
       entityType: 'fronter',
       entityId: id,
@@ -74,6 +83,7 @@ directories.post('/fronters/:id', async (c) => {
   const x = z
     .object({
       name: z.string().trim().min(2).max(200),
+      ...fronterTerms,
       active: z.boolean(),
       version: z.number().int().positive(),
       reason: z.string().trim().min(3).max(2000),
@@ -84,11 +94,9 @@ directories.post('/fronters/:id', async (c) => {
   if (!before) throw new HTTPException(404, { message: 'הפרונטר לא נמצא' });
   await c.env.DB.batch(
     versionedStatements(c.env.DB, 'fronters', id, x.version, [
-      c.env.DB.prepare('UPDATE fronters SET name=?,active=?,version=version+1 WHERE id=?').bind(
-        x.name,
-        x.active ? 1 : 0,
-        id,
-      ),
+      c.env.DB.prepare(
+        'UPDATE fronters SET name=?,limitMinor=?,annualRateBps=?,documentFeeMinor=?,active=?,version=version+1 WHERE id=?',
+      ).bind(x.name, x.limitMinor, x.annualRateBps, x.documentFeeMinor, x.active ? 1 : 0, id),
       eventStatement(c.env.DB, {
         entityType: 'fronter',
         entityId: id,

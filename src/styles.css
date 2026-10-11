@@ -2057,3 +2057,6 @@ pre {
     scroll-behavior: auto !important;
   }
 }
+.checkbox-grid [hidden] {
+  display: none !important;
+}

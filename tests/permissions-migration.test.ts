@@ -8,7 +8,7 @@ it('preserves existing referrals, commission records and payments when upgrading
     const migration = '0018_administrator_permissions.sql';
     for (const file of readdirSync('db/migrations')
       .sort()
-      .filter((f) => f !== migration))
+      .filter((f) => f < migration))
       db.exec(readFileSync(`db/migrations/${file}`, 'utf8'));
     db.exec(readFileSync('db/seed.sql', 'utf8'));
     db.exec(readFileSync('db/agent-demo.sql', 'utf8'));

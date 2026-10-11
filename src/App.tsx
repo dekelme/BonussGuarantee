@@ -20,6 +20,7 @@ import { api, useApi } from './lib/api';
 import { Loading, ErrorBox } from './components/ui';
 import { Dashboard } from './pages/Dashboard';
 import { Guarantees } from './pages/Guarantees';
+import { FrontersPage } from './pages/Fronters';
 import { Facilities } from './pages/Facilities';
 import { Directories } from './pages/Directories';
 import { Audit, Reports } from './pages/Operations';
@@ -37,6 +38,7 @@ const navigation = [
   { id: 'facilities', label: 'מסגרות', icon: Layers3 },
   { id: 'companies', label: 'חברות וקבוצות', icon: Building2 },
   { id: 'beneficiaries', label: 'מוטבים', icon: Landmark },
+  { id: 'fronters', label: 'פרונטרים', icon: Landmark },
   { id: 'agents', label: 'סוכנים ועמלות', icon: UsersRound },
   { id: 'reports', label: 'דוחות', icon: ChartNoAxesCombined },
   { id: 'indices', label: 'מדדי מחירים', icon: ChartNoAxesCombined },
@@ -245,6 +247,7 @@ export default function App() {
                 {(page === 'companies' || page === 'beneficiaries') && (
                   <Directories
                     key={page}
+                    revision={revision}
                     kind={page}
                     bootstrap={b}
                     onNew={() => setEntity(page)}
@@ -263,6 +266,14 @@ export default function App() {
                           : setSelected(id)
                     }
                     onChanged={refresh}
+                  />
+                )}
+                {page === 'fronters' && (
+                  <FrontersPage
+                    bootstrap={b}
+                    revision={revision}
+                    onChanged={refresh}
+                    onSelect={setSelected}
                   />
                 )}
                 {page === 'reports' && <Reports data={p} bootstrap={b} revision={revision} />}

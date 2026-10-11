@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { selectPricingRules, type PricingRule } from './pricing';
+import { documentFeeFor, type DocumentFeeTier } from './development';
 
 export const guaranteeTypes = {
   performance: 'ביצוע',
@@ -59,12 +60,20 @@ export interface Beneficiary {
   address: string;
 }
 export interface Fronter {
+  limitMinor?: number;
+  annualRateBps?: number;
+  documentFeeMinor?: number;
   active?: number;
   version?: number;
   id: string;
   name: string;
 }
 export interface Facility {
+  startsOn?: string | null;
+  kind?: 'credit' | 'standalone';
+  documentFeeTiers?: DocumentFeeTier[];
+  startApprovedBy?: string | null;
+  startApprovalReason?: string;
   companyGroup?: string;
   committeeRequired?: number;
   committee?: {
@@ -75,7 +84,7 @@ export interface Facility {
     restrictions: string;
   } | null;
   pricingRules?: PricingRule[];
-  pricingBasis?: 365 | 366;
+  pricingBasis?: 360 | 365 | 366;
   utilizationTiming?: 'before' | 'after';
   insuredMinor?: number;
   underwritingNotes?: string;
@@ -106,7 +115,7 @@ export interface Pricing {
   principalMinor: number;
   days: number;
   annualRateBps: number;
-  basis: 365 | 366;
+  basis: 360 | 365 | 366;
   appliedRules?: PricingRule[];
   utilizationBps?: number;
   utilizationTiming?: 'before' | 'after';
@@ -119,6 +128,13 @@ export interface Pricing {
   totalMinor: number;
 }
 export interface Guarantee {
+  ownerId?: string;
+  ownerName?: string;
+  facilityKind?: 'credit' | 'standalone';
+  outsideCompanyAcknowledged?: number;
+  industrySector?: string;
+  industryOther?: string;
+  creditClass?: string;
   guarantorId?: string | null;
   guarantorName?: string | null;
   guarantorRegistration?: string | null;
@@ -230,7 +246,22 @@ export const requestSchema = z
     groupOverride: z.string().trim().min(1).max(200).optional(),
     groupOverrideReason: z.string().trim().min(3).max(2000).optional(),
     companyId: text,
-    facilityId: text,
+    ownerId: text.optional(),
+    outsideCompanyAcknowledged: z
+      .union([z.boolean(), z.literal(0).transform(() => false), z.literal(1).transform(() => true)])
+      .default(false),
+    industrySector: z.string().max(200).default(''),
+    industryOther: z.string().max(200).default(''),
+    creditClass: z.string().max(100).default(''),
+    facilityId: z.string().max(200),
+    standaloneTerms: z
+      .object({
+        annualRateBps: z.number().int().min(0).max(10000),
+        minFeeMinor: z.number().int().min(0),
+        documentFeeMinor: z.number().int().min(0),
+        vatBps: z.number().int().min(0).max(10000),
+      })
+      .optional(),
     beneficiaryId: text,
     type: z.enum(Object.keys(guaranteeTypes) as [GuaranteeType, ...GuaranteeType[]]),
     principalMinor: amount,
@@ -265,6 +296,8 @@ export const beneficiarySchema = z.object({
 });
 export const facilitySchema = z
   .object({
+    startsOn: day.nullish(),
+    startApprovalReason: z.string().max(2000).default(''),
     committeeRequired: z.number().int().min(0).max(1).default(0),
     name: text,
     companyId: text,
@@ -284,11 +317,14 @@ export const facilitySchema = z
   })
   .refine((v) => v.minMinor <= v.maxMinor && v.maxMinor <= v.limitMinor, {
     message: 'מגבלות הסכום אינן תקינות',
-  });
+  })
+  .refine((v) => !v.startsOn || v.expiresOn >= v.startsOn, { message: 'תוקף המסגרת קודם לתחילתה' });
 export const changeSchema = z.object({
   version: z.number().int().positive(),
   action: z.enum([
     'submit',
+    'sendBack',
+    'reject',
     'approve',
     'payment',
     'issue',
@@ -334,7 +370,7 @@ export function price(
     days <= 0
   )
     throw new Error('נתוני תמחור לא תקינים');
-  const basis = f.pricingBasis ?? 365;
+  const basis = f.pricingBasis ?? 360;
   const utilizationTiming = f.utilizationTiming ?? 'after';
   const utilizationBps = f.limitMinor
     ? Math.round(
@@ -351,10 +387,14 @@ export function price(
     type,
     days,
     utilizationBps,
+    (f.activeMinor ?? 0) +
+      (f.reservedMinor ?? 0) +
+      (utilizationTiming === 'after' ? principalMinor : 0),
   );
   const calculatedMinor = Math.round((((principalMinor * rate) / 10000) * days) / basis);
   const feeMinor = Math.max(calculatedMinor, f.minFeeMinor);
-  const vatMinor = Math.round(((feeMinor + f.documentFeeMinor) * f.vatBps) / 10000);
+  const documentFeeMinor = documentFeeFor(principalMinor, f.documentFeeMinor, f.documentFeeTiers);
+  const vatMinor = Math.round(((feeMinor + documentFeeMinor) * f.vatBps) / 10000);
   return {
     principalMinor,
     days,
@@ -366,16 +406,27 @@ export function price(
     calculatedMinor,
     minimumApplied: feeMinor > calculatedMinor,
     feeMinor,
-    documentFeeMinor: f.documentFeeMinor,
+    documentFeeMinor,
     vatBps: f.vatBps,
     vatMinor,
-    totalMinor: feeMinor + f.documentFeeMinor + vatMinor,
+    totalMinor: feeMinor + documentFeeMinor + vatMinor,
   };
 }
 export function validateFacility(input: RequestInput, f: Facility, ownReservation = 0) {
   return [
-    { label: 'חברה מורשית במסגרת', pass: f.companyIds.includes(input.companyId) },
-    { label: 'מסגרת פעילה ובתוקף', pass: f.status === 'active' && f.expiresOn >= today() },
+    {
+      label: 'חברה מורשית או אושר שיוך חיצוני',
+      pass:
+        f.companyIds.includes(input.companyId) ||
+        (!!input.outsideCompanyAcknowledged && input.ownerId === f.companyId),
+    },
+    {
+      label: 'מסגרת פעילה ובתוקף',
+      pass:
+        f.status === 'active' &&
+        f.expiresOn >= today() &&
+        (!f.startsOn || f.startsOn <= input.startsOn),
+    },
     { label: 'סוג ערבות מותר', pass: f.allowedTypes.includes(input.type) },
     {
       label: 'סכום בגבולות המסגרת',
@@ -445,6 +496,8 @@ export function nextStatus(status: Status, action: ChangeInput['action'], role: 
     Record<ChangeInput['action'], { from: Status[]; to: Status; permission: string }>
   > = {
     submit: { from: ['draft'], to: 'approval', permission: 'write' },
+    sendBack: { from: ['approval'], to: 'draft', permission: 'approve' },
+    reject: { from: ['approval'], to: 'cancelled', permission: 'approve' },
     approve: { from: ['approval'], to: 'payment', permission: 'approve' },
     payment: { from: ['payment'], to: 'ready', permission: 'write' },
     issue: { from: ['ready'], to: 'active', permission: 'write' },
@@ -484,6 +537,8 @@ export function availableActions(status: Status, role: Role): ChangeInput['actio
   });
 }
 export const actionLabels: Record<ChangeInput['action'], string> = {
+  sendBack: 'החזרה ליוצר הבקשה לתיקון',
+  reject: 'דחיית הבקשה',
   submit: 'העברה לאישור',
   approve: 'אישור הבקשה',
   payment: 'קליטת תשלום',

@@ -5,11 +5,16 @@ import {
   type AuditEvent,
   type DocumentLink,
 } from '../shared/domain';
-type FacilityRow = Omit<Facility, 'allowedTypes' | 'companyIds' | 'pricingRules' | 'committee'> & {
+type FacilityRow = Omit<
+  Facility,
+  'allowedTypes' | 'companyIds' | 'pricingRules' | 'committee' | 'documentFeeTiers'
+> & {
   committee: string | null;
   pricingRules?: string;
   allowedTypes: string;
   companyIds: string;
+  dayBasis: 360 | 365 | 366;
+  documentFeeTiers: string;
 };
 type GuaranteeRow = Omit<Guarantee, 'pricing'> & {
   pricing: string;
@@ -17,7 +22,7 @@ type GuaranteeRow = Omit<Guarantee, 'pricing'> & {
   approvedBy: string | null;
   paymentReference: string;
 };
-export const guaranteeSelect = `SELECT r.*, g.number, g.issuedAt, c.name companyName, f.name facilityName, b.name beneficiaryName FROM requests r JOIN companies c ON c.id=r.companyId JOIN facilities f ON f.id=r.facilityId JOIN beneficiaries b ON b.id=r.beneficiaryId LEFT JOIN guarantees g ON g.requestId=r.id`;
+export const guaranteeSelect = `SELECT r.*, g.number, g.issuedAt, c.name companyName, f.name facilityName, f.kind facilityKind, COALESCE(r.ownerId,f.companyId) ownerId, owner.name ownerName, b.name beneficiaryName FROM requests r JOIN companies c ON c.id=r.companyId JOIN facilities f ON f.id=r.facilityId JOIN companies owner ON owner.id=COALESCE(r.ownerId,f.companyId) JOIN beneficiaries b ON b.id=r.beneficiaryId LEFT JOIN guarantees g ON g.requestId=r.id`;
 export const mapGuarantee = (r: GuaranteeRow) => ({
   ...r,
   pricing: JSON.parse(r.pricing) as Guarantee['pricing'],
@@ -53,6 +58,8 @@ export async function getFacilities(
     .all<FacilityRow>();
   return rows.results.map((r) => ({
     ...r,
+    pricingBasis: r.dayBasis,
+    documentFeeTiers: JSON.parse(r.documentFeeTiers ?? '[]') as Facility['documentFeeTiers'],
     committee: r.committee ? (JSON.parse(r.committee) as Facility['committee']) : null,
     pricingRules: JSON.parse(r.pricingRules ?? '[]') as Facility['pricingRules'],
     allowedTypes: JSON.parse(r.allowedTypes) as Facility['allowedTypes'],

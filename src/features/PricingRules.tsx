@@ -3,21 +3,26 @@ import { guaranteeTypes, type Facility } from '../../shared/domain';
 import type { PricingRule } from '../../shared/pricing';
 import { api } from '../lib/api';
 import { ErrorBox } from '../components/ui';
+import { MoneyInput } from '../components/MoneyInput';
+import type { DocumentFeeTier } from '../../shared/development';
 export function PricingRules({
   facility: f,
   editable,
+  admin,
   onSaved,
 }: {
   facility: Facility;
   editable: boolean;
+  admin: boolean;
   onSaved: () => void;
 }) {
   const [rules, setRules] = useState<PricingRule[]>(f.pricingRules ?? []),
-    [basis, setBasis] = useState(f.pricingBasis ?? 365),
+    [basis, setBasis] = useState(f.pricingBasis ?? 360),
+    [tiers, setTiers] = useState<DocumentFeeTier[]>(f.documentFeeTiers ?? []),
     [timing, setTiming] = useState(f.utilizationTiming ?? 'after'),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
-  function change(i: number, key: keyof PricingRule, value: string | number) {
+  function change(i: number, key: keyof PricingRule, value: string | number | null) {
     setRules((a) => a.map((r, j) => (j === i ? { ...r, [key]: value } : r)));
   }
   async function save(e: FormEvent<HTMLFormElement>) {
@@ -30,6 +35,7 @@ export function PricingRules({
         rules,
         basis,
         utilizationTiming: timing,
+        documentFeeTiers: tiers,
         reason,
       });
       onSaved();
@@ -50,10 +56,16 @@ export function PricingRules({
         <div className="form-grid">
           <label>
             בסיס ימים
-            <select value={basis} onChange={(e) => setBasis(Number(e.target.value) as 365 | 366)}>
+            <select
+              disabled={!admin}
+              value={basis}
+              onChange={(e) => setBasis(Number(e.target.value) as 360 | 365 | 366)}
+            >
+              <option value="360">360</option>
               <option value="365">365</option>
-              <option value="366">366</option>
+              {basis === 366 && <option value="366">366 · תנאי קודם</option>}
             </select>
+            <small>שינוי בסיס הימים למנהל מערכת בלבד. עסקאות קיימות שומרות על התמחור שלהן.</small>
           </label>
           <label>
             מדרגת ניצול לפי
@@ -116,6 +128,22 @@ export function PricingRules({
                   />
                 </label>
               ))}
+              <label>
+                מניצול בש״ח
+                <MoneyInput
+                  value={(r.minUtilizationMinor ?? 0) / 100}
+                  onValueChange={(v) => change(i, 'minUtilizationMinor', Math.round(v * 100))}
+                />
+              </label>
+              <label>
+                עד ניצול בש״ח (ריק = ללא תקרה)
+                <MoneyInput
+                  value={r.maxUtilizationMinor == null ? undefined : r.maxUtilizationMinor / 100}
+                  onValueChange={(v) =>
+                    change(i, 'maxUtilizationMinor', v ? Math.round(v * 100) : null)
+                  }
+                />
+              </label>
             </div>
             <button
               type="button"
@@ -128,6 +156,31 @@ export function PricingRules({
         ))}
         {editable && (
           <>
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() =>
+                setRules((a) => [
+                  ...a,
+                  ...[150, 130].map((rate, i) => ({
+                    id: crypto.randomUUID(),
+                    name: i ? 'ניצול מעל 10 מיליון ₪' : 'ניצול עד 10 מיליון ₪',
+                    priority: 0,
+                    mode: 'replace' as const,
+                    type: '',
+                    minDays: 1,
+                    maxDays: 3650,
+                    minUtilizationBps: 0,
+                    maxUtilizationBps: 10000,
+                    minUtilizationMinor: i ? 1000000001 : 0,
+                    maxUtilizationMinor: i ? null : 1000000000,
+                    annualRateBps: rate,
+                  })),
+                ])
+              }
+            >
+              הוספת דוגמת מדרגות 10 מיליון ₪
+            </button>
             <button
               type="button"
               className="button secondary"
@@ -151,6 +204,99 @@ export function PricingRules({
             >
               הוספת כלל
             </button>
+            <h3>מדרגות עמלת מסמכים</h3>
+            <p className="form-note">
+              השיעור של המדרגה חל על מלוא סכום הערבות. ללא מדרגות חלה עמלת המסמכים הקבועה.
+            </p>
+            {tiers.map((t, i) => (
+              <div className="form-grid" key={i}>
+                <label>
+                  עד סכום בש״ח
+                  {t.upToMinor === null ? (
+                    <input value="ללא תקרה" readOnly />
+                  ) : (
+                    <MoneyInput
+                      value={t.upToMinor / 100}
+                      onValueChange={(v) =>
+                        setTiers((a) =>
+                          a.map((x, j) => (j === i ? { ...x, upToMinor: Math.round(v * 100) } : x)),
+                        )
+                      }
+                      required
+                    />
+                  )}
+                </label>
+                <label>
+                  שיעור עמלת מסמכים %
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="100"
+                    value={t.rateBps / 100}
+                    onChange={(e) =>
+                      setTiers((a) =>
+                        a.map((x, j) =>
+                          j === i ? { ...x, rateBps: Math.round(Number(e.target.value) * 100) } : x,
+                        ),
+                      )
+                    }
+                    required
+                  />
+                </label>
+                {t.upToMinor !== null && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => setTiers((a) => a.filter((_, j) => j !== i))}
+                  >
+                    הסרת מדרגה
+                  </button>
+                )}
+              </div>
+            ))}
+            <div className="button-group">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={tiers.length >= 20}
+                onClick={() =>
+                  setTiers((a) =>
+                    a.length
+                      ? [
+                          ...a.slice(0, -1),
+                          {
+                            upToMinor: (a.at(-2)?.upToMinor ?? 0) + 30000000,
+                            rateBps: a.at(-1)!.rateBps,
+                          },
+                          a.at(-1)!,
+                        ]
+                      : [
+                          { upToMinor: 30000000, rateBps: 22 },
+                          { upToMinor: null, rateBps: 22 },
+                        ],
+                  )
+                }
+              >
+                הוספת מדרגה
+              </button>
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() =>
+                  setTiers([
+                    { upToMinor: 30000000, rateBps: 22 },
+                    { upToMinor: 100000000, rateBps: 20 },
+                    { upToMinor: null, rateBps: 18 },
+                  ])
+                }
+              >
+                טעינת מדרגות 0.22% / 0.20% / 0.18%
+              </button>
+              <button type="button" className="text-button" onClick={() => setTiers([])}>
+                שימוש בעמלת מסמכים קבועה
+              </button>
+            </div>
             <label>
               נימוק לשינוי
               <input name="reason" minLength={3} required />

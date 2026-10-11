@@ -2,7 +2,7 @@ import { requirePermission, pageNumber, deny } from './http';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
-import { can, facilitySchema, safeUrl, type User } from '../shared/domain';
+import { can, facilitySchema, safeUrl, today, type User } from '../shared/domain';
 import {
   eventStatement,
   getEvents,
@@ -26,12 +26,17 @@ const updateSchema = facilitySchema.safeExtend({
 });
 facilities.post('/', async (c) => {
   const u = c.get('user');
-  requirePermission(u, 'sensitive');
+  requirePermission(u, 'write');
   const x = facilitySchema.parse(await c.req.json());
+  const startsOn = x.startsOn ?? today();
+  const backdated = startsOn < today();
+  if (backdated && x.startApprovalReason.trim().length < 3)
+    deny('נדרש נימוק לפתיחת מסגרת בדיעבד', 422);
+  const approved = !backdated || can(u.role, 'sensitive');
   const id = crypto.randomUUID();
   await c.env.DB.batch([
     c.env.DB.prepare(
-      'INSERT INTO facilities(id,name,companyId,limitMinor,expiresOn,minMinor,maxMinor,maxDays,allowedTypes,annualRateBps,minFeeMinor,documentFeeMinor,vatBps,committeeRequired) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO facilities(id,name,companyId,limitMinor,expiresOn,minMinor,maxMinor,maxDays,allowedTypes,annualRateBps,minFeeMinor,documentFeeMinor,vatBps,committeeRequired,startsOn,status,startApprovedBy,startApprovalReason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     ).bind(
       id,
       x.name,
@@ -47,6 +52,10 @@ facilities.post('/', async (c) => {
       x.documentFeeMinor,
       x.vatBps,
       x.committeeRequired,
+      startsOn,
+      approved ? 'active' : 'draft',
+      backdated && approved ? u.id : null,
+      x.startApprovalReason,
     ),
     ...[...new Set([x.companyId, ...x.companyIds])].map((companyId) =>
       c.env.DB.prepare('INSERT INTO facility_companies(facilityId,companyId) VALUES(?,?)').bind(
@@ -60,7 +69,7 @@ facilities.post('/', async (c) => {
       actor: u.id,
       action: 'הקמת מסגרת',
       after: x,
-      reason: 'הקמת מסגרת מאושרת',
+      reason: approved ? 'הקמת מסגרת' : 'מסגרת בדיעבד ממתינה לאישור מנהל',
     }),
   ]);
   return c.json({ id }, 201);
@@ -130,10 +139,18 @@ facilities.post('/:id', async (c) => {
     id = c.req.param('id');
   const before = await getFacility(c.env.DB, id);
   if (!before) throw new HTTPException(404, { message: 'מסגרת לא נמצאה' });
+  const startsOn = x.startsOn ?? before.startsOn ?? null;
+  if (
+    startsOn &&
+    startsOn < today() &&
+    startsOn !== before.startsOn &&
+    x.startApprovalReason.trim().length < 3
+  )
+    deny('נדרש נימוק לשינוי תחילת מסגרת בדיעבד', 422);
   await c.env.DB.batch(
     versionedStatements(c.env.DB, 'facilities', id, x.version, [
       c.env.DB.prepare(
-        `UPDATE facilities SET name=?,companyId=?,limitMinor=?,expiresOn=?,minMinor=?,maxMinor=?,maxDays=?,allowedTypes=?,annualRateBps=?,minFeeMinor=?,documentFeeMinor=?,vatBps=?,status=?,insuredMinor=?,underwritingNotes=?,committeeRequired=?,version=version+1 WHERE id=?`,
+        `UPDATE facilities SET name=?,companyId=?,limitMinor=?,expiresOn=?,minMinor=?,maxMinor=?,maxDays=?,allowedTypes=?,annualRateBps=?,minFeeMinor=?,documentFeeMinor=?,vatBps=?,status=?,insuredMinor=?,underwritingNotes=?,committeeRequired=?,startsOn=?,startApprovedBy=?,startApprovalReason=?,version=version+1 WHERE id=?`,
       ).bind(
         x.name,
         x.companyId,
@@ -151,6 +168,9 @@ facilities.post('/:id', async (c) => {
         x.insuredMinor,
         x.underwritingNotes,
         x.committeeRequired,
+        startsOn,
+        startsOn && startsOn < today() ? c.get('user').id : null,
+        x.startApprovalReason,
         id,
       ),
       c.env.DB.prepare('DELETE FROM facility_companies WHERE facilityId=?').bind(id),
@@ -179,7 +199,16 @@ facilities.post('/:id/pricing', async (c) => {
       version: z.number().int(),
       reason: z.string().min(3).max(2000),
       rules: z.array(pricingRuleSchema).max(50),
-      basis: z.union([z.literal(365), z.literal(366)]),
+      basis: z.union([z.literal(360), z.literal(365), z.literal(366)]),
+      documentFeeTiers: z
+        .array(
+          z.object({
+            upToMinor: z.number().int().positive().nullable(),
+            rateBps: z.number().int().min(0).max(10000),
+          }),
+        )
+        .max(20)
+        .optional(),
       utilizationTiming: z.enum(['before', 'after']),
     })
     .parse(await c.req.json());
@@ -188,11 +217,22 @@ facilities.post('/:id/pricing', async (c) => {
   const id = c.req.param('id'),
     before = await getFacility(c.env.DB, id);
   if (!before) throw new HTTPException(404, { message: 'מסגרת לא נמצאה' });
+  const tiers = x.documentFeeTiers ?? before.documentFeeTiers ?? [];
+  if (x.basis !== before.pricingBasis) requirePermission(c.get('user'), 'admin');
+  if (
+    tiers.some((t, i) =>
+      t.upToMinor === null
+        ? i !== tiers.length - 1
+        : i > 0 && (tiers[i - 1].upToMinor === null || t.upToMinor <= tiers[i - 1].upToMinor!),
+    ) ||
+    (tiers.length && tiers.at(-1)!.upToMinor !== null)
+  )
+    deny('מדרגות מסמכים חייבות לעלות ולסיים במדרגה ללא תקרה', 422);
   await c.env.DB.batch(
     versionedStatements(c.env.DB, 'facilities', id, x.version, [
       c.env.DB.prepare(
-        'UPDATE facilities SET pricingRules=?,pricingBasis=?,utilizationTiming=?,version=version+1 WHERE id=?',
-      ).bind(JSON.stringify(x.rules), x.basis, x.utilizationTiming, id),
+        'UPDATE facilities SET pricingRules=?,dayBasis=?,documentFeeTiers=?,utilizationTiming=?,version=version+1 WHERE id=?',
+      ).bind(JSON.stringify(x.rules), x.basis, JSON.stringify(tiers), x.utilizationTiming, id),
       eventStatement(c.env.DB, {
         entityType: 'facility',
         entityId: id,
@@ -201,6 +241,7 @@ facilities.post('/:id/pricing', async (c) => {
         before: {
           rules: before.pricingRules,
           basis: before.pricingBasis,
+          documentFeeTiers: before.documentFeeTiers,
           utilizationTiming: before.utilizationTiming,
         },
         after: x,

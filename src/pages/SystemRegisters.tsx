@@ -1,9 +1,10 @@
 import { useQueryState } from '../lib/query-state';
 import { useState, type FormEvent } from 'react';
-import { guaranteeTypes, type Bootstrap, type Fronter } from '../../shared/domain';
+import { can, guaranteeTypes, type Bootstrap, type Fronter } from '../../shared/domain';
 import { api, useApi } from '../lib/api';
 import { ErrorBox, Loading, Modal, ModalForm, Field } from '../components/ui';
-import { datetime } from '../lib/format';
+import { MoneyInput } from '../components/MoneyInput';
+import { datetime, money } from '../lib/format';
 export function Fronters({
   bootstrap,
   onChanged,
@@ -22,7 +23,7 @@ export function Fronters({
     setError('');
     try {
       await api(`/fronters/${encodeURIComponent(editing.id)}`, {
-        name: form.get('name'),
+        ...fronterValues(form),
         active: form.has('active'),
         reason: form.get('reason'),
         version: editing.version,
@@ -40,7 +41,7 @@ export function Fronters({
     const form = e.currentTarget;
     setBusy(true);
     try {
-      await api('/fronters', { name: new FormData(form).get('name') });
+      await api('/fronters', fronterValues(new FormData(form)));
       form.reset();
       onChanged();
     } catch (e) {
@@ -56,6 +57,9 @@ export function Fronters({
         <thead>
           <tr>
             <th>שם</th>
+            <th>מסגרת קיימת</th>
+            <th>עמלה שנתית</th>
+            <th>עריכת מסמכים</th>
             <th>מצב</th>
             <th>פעולות</th>
           </tr>
@@ -64,32 +68,40 @@ export function Fronters({
           {bootstrap.fronters.map((f) => (
             <tr key={f.id}>
               <td>{f.name}</td>
+              <td>{money(f.limitMinor ?? 0)}</td>
+              <td>{(f.annualRateBps ?? 0) / 100}%</td>
+              <td>{money(f.documentFeeMinor ?? 0)}</td>
               <td>{f.active === 0 ? 'לא פעיל' : 'פעיל'}</td>
               <td>
-                <button
-                  className="button secondary"
-                  onClick={() => {
-                    setError('');
-                    setEditing(f);
-                  }}
-                >
-                  עריכה
-                </button>
+                {can(bootstrap.user.role, 'admin') && (
+                  <button
+                    className="button secondary"
+                    onClick={() => {
+                      setError('');
+                      setEditing(f);
+                    }}
+                  >
+                    עריכה
+                  </button>
+                )}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      <form className="password-form" onSubmit={submit}>
-        <label>
-          שם פרונטר חדש
-          <input name="name" required minLength={2} />
-        </label>
-        <ErrorBox message={error} />
-        <button className="button primary" disabled={busy}>
-          הוספת פרונטר
-        </button>
-      </form>
+      {can(bootstrap.user.role, 'admin') && (
+        <form className="form-grid" onSubmit={submit}>
+          <label>
+            שם פרונטר חדש
+            <input name="name" required minLength={2} />
+          </label>
+          <FronterFields />
+          <ErrorBox message={error} />
+          <button className="button primary" disabled={busy}>
+            הוספת פרונטר
+          </button>
+        </form>
+      )}
       {editing && (
         <Modal title="עריכת פרונטר" onClose={() => setEditing(undefined)}>
           <ModalForm
@@ -102,6 +114,7 @@ export function Fronters({
             <Field label="שם">
               <input name="name" defaultValue={editing.name} minLength={2} required />
             </Field>
+            <FronterFields value={editing} />
             <label className="check-option">
               <input type="checkbox" name="active" defaultChecked={editing.active !== 0} />
               פעיל לבקשות חדשות
@@ -274,5 +287,38 @@ export function SecurityLog() {
         </button>
       </div>
     </section>
+  );
+}
+
+function fronterValues(form: FormData) {
+  const n = (k: string) => Math.round(Number(String(form.get(k) ?? 0).replaceAll(',', '')) * 100);
+  return {
+    name: form.get('name'),
+    limitMinor: n('limit'),
+    annualRateBps: n('rate'),
+    documentFeeMinor: n('docFee'),
+  };
+}
+function FronterFields({ value }: { value?: Fronter }) {
+  return (
+    <>
+      <Field label="מסגרת קיימת בש״ח">
+        <MoneyInput name="limit" defaultValue={(value?.limitMinor ?? 0) / 100} required />
+      </Field>
+      <Field label="עמלה שנתית %">
+        <input
+          type="number"
+          name="rate"
+          min="0"
+          max="100"
+          step="0.01"
+          defaultValue={(value?.annualRateBps ?? 0) / 100}
+          required
+        />
+      </Field>
+      <Field label="עמלת עריכת מסמכים בש״ח">
+        <MoneyInput name="docFee" defaultValue={(value?.documentFeeMinor ?? 0) / 100} required />
+      </Field>
+    </>
   );
 }

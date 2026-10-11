@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import type { Bootstrap } from '../../shared/domain';
 import { guaranteeTypes, today } from '../../shared/domain';
+import { MoneyInput } from '../components/MoneyInput';
+import { CompanySelection } from '../components/CompanySelection';
 import { api } from '../lib/api';
 import { Modal, Field, ErrorBox } from '../components/ui';
 export type EntityKind = 'companies' | 'beneficiaries' | 'facilities';
@@ -15,6 +17,8 @@ export function EntityForm({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const [primaryId, setPrimaryId] = useState('');
+  const [startsOn, setStartsOn] = useState(today());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const labels = { companies: 'הקמת חברה', beneficiaries: 'הקמת מוטב', facilities: 'הקמת מסגרת' };
@@ -24,7 +28,7 @@ export function EntityForm({
     setBusy(true);
     const f = new FormData(e.currentTarget);
     const val = (k: string) => String(f.get(k) ?? '');
-    const num = (k: string) => Number(f.get(k));
+    const num = (k: string) => Number(String(f.get(k) ?? '').replaceAll(',', ''));
     let data: unknown;
     if (kind === 'companies')
       data = {
@@ -48,6 +52,8 @@ export function EntityForm({
         companyIds: f.getAll('companyIds'),
         limitMinor: Math.round(num('limit') * 100),
         expiresOn: val('expiresOn'),
+        startsOn,
+        startApprovalReason: val('startApprovalReason'),
         minMinor: Math.round(num('min') * 100),
         maxMinor: Math.round(num('max') * 100),
         maxDays: num('maxDays'),
@@ -119,7 +125,12 @@ export function EntityForm({
             {kind === 'facilities' && (
               <>
                 <Field label="חברה ראשית *">
-                  <select name="companyId" required>
+                  <select
+                    name="companyId"
+                    value={primaryId}
+                    onChange={(e) => setPrimaryId(e.target.value)}
+                    required
+                  >
                     <option value="">בחירה</option>
                     {bootstrap.companies.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -129,8 +140,24 @@ export function EntityForm({
                   </select>
                 </Field>
                 <Field label="סכום מסגרת בש״ח *">
-                  <input name="limit" required type="number" min="1" />
+                  <MoneyInput name="limit" required min="1" />
                 </Field>
+                <Field label="תחילת המסגרת *">
+                  <input
+                    type="date"
+                    value={startsOn}
+                    onChange={(e) => setStartsOn(e.target.value)}
+                    required
+                  />
+                </Field>
+                {startsOn < today() && (
+                  <Field
+                    label="נימוק לתחילת מסגרת בדיעבד *"
+                    hint="למפעיל ולמאשר המסגרת תישמר כטיוטה עד אישור מנהל עסקי או מנהל מערכת."
+                  >
+                    <input name="startApprovalReason" minLength={3} required />
+                  </Field>
+                )}
                 <Field label="תוקף המסגרת *">
                   <input name="expiresOn" required type="date" min={today()} />
                 </Field>
@@ -139,10 +166,10 @@ export function EntityForm({
                   נדרש אישור ועדה לפני שריון והנפקה
                 </label>
                 <Field label="סכום מינימלי לערבות בש״ח">
-                  <input name="min" required type="number" min="1" defaultValue={10000} />
+                  <MoneyInput name="min" required min="1" defaultValue={10000} />
                 </Field>
                 <Field label="סכום מקסימלי לערבות בש״ח">
-                  <input name="max" required type="number" min="1" />
+                  <MoneyInput name="max" required min="1" />
                 </Field>
                 <Field label="תקופה מקסימלית בימים">
                   <input
@@ -166,10 +193,10 @@ export function EntityForm({
                   />
                 </Field>
                 <Field label="עמלת מינימום בש״ח">
-                  <input name="minFee" required type="number" min="0" defaultValue={500} />
+                  <MoneyInput name="minFee" required min="0" defaultValue={500} />
                 </Field>
                 <Field label="עמלת מסמכים בש״ח">
-                  <input name="docFee" required type="number" min="0" defaultValue={150} />
+                  <MoneyInput name="docFee" required min="0" defaultValue={150} />
                 </Field>
                 <Field label="מע״מ (%)" hint="פרמטר תמחור ארגוני; יש לאשר לפני שימוש">
                   <input
@@ -184,14 +211,7 @@ export function EntityForm({
                 </Field>
                 <div className="full-width">
                   <Field label="חברות מורשות *">
-                    <div className="checkbox-grid">
-                      {bootstrap.companies.map((c) => (
-                        <label key={c.id}>
-                          <input name="companyIds" type="checkbox" value={c.id} />
-                          {c.name}
-                        </label>
-                      ))}
-                    </div>
+                    <CompanySelection companies={bootstrap.companies} primaryId={primaryId} />
                   </Field>
                 </div>
                 <div className="full-width">

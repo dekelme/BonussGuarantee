@@ -4,7 +4,7 @@ import { Plus, Pencil, KeyRound, Trash2 } from 'lucide-react';
 import { roleLabels, type Bootstrap, type User } from '../../shared/domain';
 import { api, useApi } from '../lib/api';
 import { Modal, ErrorBox, Loading } from '../components/ui';
-import { Fronters, SecurityLog, Numbering } from './SystemRegisters';
+import { SecurityLog, Numbering } from './SystemRegisters';
 type Account = User & {
   active: number;
   lastSeenAt: string;
@@ -28,7 +28,6 @@ export function Administration({
       'password',
       'security',
       'numbering',
-      'fronters',
     ]);
   const admin = bootstrap.user.role === 'admin';
   return (
@@ -51,12 +50,6 @@ export function Administration({
         {admin && (
           <>
             <button
-              className={tab === 'fronters' ? 'active' : ''}
-              onClick={() => setTab('fronters')}
-            >
-              פרונטרים
-            </button>
-            <button
               className={tab === 'security' ? 'active' : ''}
               onClick={() => setTab('security')}
             >
@@ -73,8 +66,6 @@ export function Administration({
       </div>
       {tab === 'numbering' && admin ? (
         <Numbering />
-      ) : tab === 'fronters' && admin ? (
-        <Fronters bootstrap={bootstrap} onChanged={onChanged} />
       ) : tab === 'security' && admin ? (
         <SecurityLog />
       ) : tab === 'password' ? (

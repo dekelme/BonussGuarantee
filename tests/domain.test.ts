@@ -36,6 +36,10 @@ const facility: Facility = {
   version: 1,
 };
 const request: RequestInput = {
+  outsideCompanyAcknowledged: false,
+  industrySector: '',
+  industryOther: '',
+  creditClass: '',
   facilityId: 'f1',
   companyId: 'child',
   beneficiaryId: 'b',
@@ -67,7 +71,17 @@ describe('Business rules', () => {
         principalMinor,
         indexedMinor: principalMinor,
         releasedAt: null,
+        pricing: price(principalMinor, request.startsOn, request.endsOn, facility),
+        createdAt: '2026-10-11',
         companyName: 'company',
+        externalNumber: '',
+        facilityName: 'test',
+        beneficiaryName: 'test',
+        currency: 'ILS',
+        createdBy: 'operator',
+        approvedBy: null,
+        paymentReference: '',
+        outsideCompanyAcknowledged: 0,
         version: 1,
       }) as Guarantee;
     const result = summarize(
@@ -114,7 +128,7 @@ describe('Business rules', () => {
     expect(() => indexedAmount(100, [{ weight: 100, base: 0, current: 100 }])).toThrow();
   });
   it('AC07 prices a 365-day period in integer minor currency units', () => {
-    const p = price(1000000, '2027-01-01', '2027-12-31', facility);
+    const p = price(1000000, '2027-01-01', '2027-12-31', { ...facility, pricingBasis: 365 });
     expect(p.days).toBe(365);
     expect(p.feeMinor).toBe(15000);
     expect(p.totalMinor).toBe(17818);

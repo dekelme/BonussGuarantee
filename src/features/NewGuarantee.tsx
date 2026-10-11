@@ -10,7 +10,10 @@ import {
   type Bootstrap,
   type RequestInput,
   type GuaranteeType,
+  type Guarantee,
 } from '../../shared/domain';
+import { defaultAlertOn, industrySectors } from '../../shared/development';
+import { MoneyInput } from '../components/MoneyInput';
 import { api } from '../lib/api';
 import { money } from '../lib/format';
 import { Modal, Field, ErrorBox } from '../components/ui';
@@ -19,10 +22,12 @@ export function NewGuarantee({
   bootstrap,
   onClose,
   onSaved,
+  initial,
 }: {
   bootstrap: Bootstrap;
   onClose: () => void;
   onSaved: (id: string) => void;
+  initial?: Guarantee;
 }) {
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -42,11 +47,69 @@ export function NewGuarantee({
     crmReference: '',
     notes: '',
     fronterId: null,
+    ownerId: '',
+    outsideCompanyAcknowledged: false,
+    industrySector: '',
+    industryOther: '',
+    creditClass: '',
+    ...(initial
+      ? {
+          ...initial,
+          industrySector: initial.industrySector ?? '',
+          industryOther: initial.industryOther ?? '',
+          creditClass: initial.creditClass ?? '',
+          outsideCompanyAcknowledged: !!initial.outsideCompanyAcknowledged,
+          facilityId: initial.facilityKind === 'standalone' ? '' : initial.facilityId,
+          standaloneTerms: {
+            annualRateBps: initial.pricing.annualRateBps,
+            minFeeMinor: initial.pricing.minimumApplied ? initial.pricing.feeMinor : 0,
+            documentFeeMinor: initial.pricing.documentFeeMinor,
+            vatBps: initial.pricing.vatBps,
+          },
+        }
+      : {}),
   });
+  const [facilityChosen, setFacilityChosen] = useState(!!initial);
+  const [alertEdited, setAlertEdited] = useState(!!initial?.alertOn);
   const set = <K extends keyof RequestInput>(k: K, v: RequestInput[K]) =>
     setForm((f) => ({ ...f, [k]: v }));
-  const f = bootstrap.facilities.find((f) => f.id === form.facilityId);
-  const eligible = bootstrap.facilities.filter((f) => f.companyIds.includes(form.companyId));
+  const eligible = bootstrap.facilities.filter(
+    (f) => f.companyId === form.ownerId && f.status === 'active' && f.expiresOn >= today(),
+  );
+  const selectedFacility = bootstrap.facilities.find((f) => f.id === form.facilityId);
+  const terms = form.standaloneTerms ?? {
+    annualRateBps: 150,
+    minFeeMinor: 50000,
+    documentFeeMinor: 15000,
+    vatBps: 1800,
+  };
+  const f =
+    selectedFacility ??
+    (form.facilityId === '' && form.principalMinor > 0
+      ? {
+          id: '',
+          name: 'ללא מסגרת',
+          companyId: form.ownerId ?? form.companyId,
+          companyName: '',
+          currency: 'ILS',
+          status: 'active',
+          expiresOn: form.endsOn,
+          limitMinor: form.principalMinor,
+          minMinor: 1,
+          maxMinor: form.principalMinor,
+          maxDays: 3650,
+          allowedTypes: [form.type],
+          ...terms,
+          pricingBasis: 360 as const,
+          activeMinor: 0,
+          reservedMinor: 0,
+          availableMinor: form.principalMinor,
+          exposureMinor: 0,
+          companyIds: [form.companyId],
+          version: 1,
+        }
+      : undefined);
+  const outside = !!selectedFacility && !selectedFacility.companyIds.includes(form.companyId);
   const company = bootstrap.companies.find((c) => c.id === form.companyId);
   const valid = requestSchema.safeParse(form);
   const checks = f && valid.success ? validateFacility(form, f) : [];
@@ -57,6 +120,10 @@ export function NewGuarantee({
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError('');
+    if (!facilityChosen) {
+      setError('יש לבחור מסגרת או לבחור במפורש ללא מסגרת');
+      return;
+    }
     if (!valid.success) {
       setError(valid.error.issues.map((i) => i.message).join(' · '));
       return;
@@ -71,7 +138,14 @@ export function NewGuarantee({
     }
     setBusy(true);
     try {
-      const result = await api<{ id: string }>('/guarantees', form);
+      const result = await api<{ id: string }>(
+        initial ? `/guarantees/${initial.id}/draft` : '/guarantees',
+        {
+          ...form,
+          standaloneTerms: !form.facilityId ? terms : undefined,
+          ...(initial ? { version: initial.version } : {}),
+        },
+      );
       onSaved(result.id);
     } catch (e) {
       setError((e as Error).message);
@@ -83,6 +157,7 @@ export function NewGuarantee({
     setForm((f) => ({
       ...f,
       endsOn: value,
+      ...(!alertEdited ? { alertOn: defaultAlertOn(value) || null } : {}),
       releaseOn:
         value && Number.isInteger(f.claimDays) && f.claimDays >= 0 && f.claimDays <= 365
           ? releaseEligibleOn({ endsOn: value, claimDays: f.claimDays, releaseOn: value })
@@ -91,8 +166,12 @@ export function NewGuarantee({
   }
   return (
     <Modal
-      title="בקשה חדשה לערבות"
-      subtitle="הקמת הבקשה משריינת את סכום הקרן במסגרת עד להנפקה או לביטול"
+      title={initial ? 'תיקון טיוטה שהוחזרה' : 'בקשה חדשה לערבות'}
+      subtitle={
+        initial
+          ? 'שמור את התיקונים ולאחר מכן העבר שוב לאישור'
+          : 'בחר בעל מסגרת, חברה נערבת ומסגרת או עסקה ללא מסגרת'
+      }
       onClose={onClose}
       wide
     >
@@ -112,12 +191,50 @@ export function NewGuarantee({
             <>
               <div className="form-section-title">החברה והמסגרת</div>
               <div className="form-grid">
+                <Field label="הלקוח / בעל המסגרת *">
+                  <select
+                    required
+                    disabled={!!initial}
+                    value={form.ownerId ?? ''}
+                    onChange={(e) => {
+                      const ownerId = e.target.value;
+                      const available = bootstrap.facilities.filter(
+                        (f) =>
+                          f.companyId === ownerId &&
+                          f.status === 'active' &&
+                          f.expiresOn >= today(),
+                      );
+                      setFacilityChosen(available.length <= 1);
+                      setForm((prev) => ({
+                        ...prev,
+                        ownerId,
+                        companyId: ownerId,
+                        facilityId: available.length === 1 ? available[0].id : '',
+                        outsideCompanyAcknowledged: false,
+                      }));
+                    }}
+                  >
+                    <option value="">בחירת לקוח</option>
+                    {bootstrap.companies
+                      .filter((c) => c.active !== 0)
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                  </select>
+                </Field>
                 <Field label="החברה הנערבת *">
                   <select
                     required
+                    disabled={!!initial}
                     value={form.companyId}
                     onChange={(e) =>
-                      setForm((f) => ({ ...f, companyId: e.target.value, facilityId: '' }))
+                      setForm((f) => ({
+                        ...f,
+                        companyId: e.target.value,
+                        outsideCompanyAcknowledged: false,
+                      }))
                     }
                   >
                     <option value="">בחירת חברה</option>
@@ -131,19 +248,28 @@ export function NewGuarantee({
                   </select>
                 </Field>
                 <Field
-                  label="מסגרת הערבויות *"
+                  label="המסגרת שממנה מנוצל הקפסיטי"
                   hint={
-                    f
-                      ? `יתרה פנויה: ${money(f.availableMinor)}`
-                      : 'מוצגות רק מסגרות שהחברה מורשית בהן'
+                    f ? `יתרה פנויה: ${money(f.availableMinor)}` : 'ערבות מזדמנת ללא מסגרת לקוח'
                   }
                 >
                   <select
+                    disabled={!!initial}
+                    value={facilityChosen ? form.facilityId : '__choose'}
                     required
-                    value={form.facilityId}
-                    onChange={(e) => set('facilityId', e.target.value)}
+                    onChange={(e) => {
+                      setFacilityChosen(true);
+                      setForm((prev) => ({
+                        ...prev,
+                        facilityId: e.target.value,
+                        outsideCompanyAcknowledged: false,
+                      }));
+                    }}
                   >
-                    <option value="">בחירת מסגרת</option>
+                    <option value="__choose" disabled>
+                      בחירת מסגרת
+                    </option>
+                    <option value="">ללא מסגרת</option>
                     {eligible.map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.name}
@@ -151,12 +277,48 @@ export function NewGuarantee({
                     ))}
                   </select>
                 </Field>
+                {outside && (
+                  <div className="form-note full-width" role="alert">
+                    החברה הנערבת אינה חלק מהחברות המורשות במסגרת של הלקוח שנבחר. הקפסיטי ינוצל אצל
+                    בעל המסגרת.
+                    <label className="check-option">
+                      <input
+                        type="checkbox"
+                        required
+                        checked={form.outsideCompanyAcknowledged}
+                        onChange={(e) => set('outsideCompanyAcknowledged', e.target.checked)}
+                      />
+                      קראתי ואני מאשר את השיוך החיצוני לעסקה זו
+                    </label>
+                  </div>
+                )}
+                <Field label="ענף משק עיקרי *">
+                  <select
+                    required
+                    value={form.industrySector}
+                    onChange={(e) => set('industrySector', e.target.value)}
+                  >
+                    <option value="">בחירת ענף</option>
+                    {industrySectors.map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                </Field>
+                {form.industrySector === 'אחר' && (
+                  <Field label="פירוט ענף אחר *">
+                    <input
+                      required
+                      value={form.industryOther}
+                      onChange={(e) => set('industryOther', e.target.value)}
+                    />
+                  </Field>
+                )}
                 {company && (
                   <div className="form-note full-width">
                     קבוצה: {company.groupName} · ח.פ. {company.registration} · מטבע: ש״ח
                   </div>
                 )}
-                {can(bootstrap.user.role, 'sensitive') && (
+                {!initial && can(bootstrap.user.role, 'sensitive') && (
                   <>
                     <Field label="שינוי קבוצה בעסקה בלבד (רשות)">
                       <input
@@ -180,6 +342,7 @@ export function NewGuarantee({
                 )}
                 <Field label="החברה הערבה">
                   <select
+                    disabled={!!initial}
                     value={form.guarantorId ?? ''}
                     onChange={(e) => set('guarantorId', e.target.value || null)}
                   >
@@ -208,6 +371,7 @@ export function NewGuarantee({
                 <Field label="המוטב *">
                   <select
                     required
+                    disabled={!!initial}
                     value={form.beneficiaryId}
                     onChange={(e) => set('beneficiaryId', e.target.value)}
                   >
@@ -225,28 +389,26 @@ export function NewGuarantee({
               <div className="form-section-title">סכום ותקופת הערבות</div>
               <div className="form-grid">
                 <Field label="סכום הקרן בש״ח *">
-                  <input
+                  <MoneyInput
                     required
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    value={form.principalMinor ? form.principalMinor / 100 : ''}
-                    onChange={(e) =>
-                      set('principalMinor', Math.round(Number(e.target.value) * 100))
-                    }
+                    readOnly={initial?.facilityKind === 'standalone'}
+                    value={form.principalMinor / 100}
+                    onValueChange={(value) => set('principalMinor', Math.round(value * 100))}
                     placeholder="0.00"
                   />
                 </Field>
                 <Field label="בסיס הצמדה">
                   <input value="ללא הצמדה" readOnly />
                   <small>
-                    מנהל עסקי יכול להגדיר רכיבי הצמדה ולבחור מדד בסיס בלשונית הצמדה בכרטיס הבקשה.
+                    מנהל עסקי או מנהל מערכת יכול להגדיר רכיבי הצמדה ולבחור מדד בסיס בלשונית הצמדה
+                    בכרטיס הבקשה.
                   </small>
                 </Field>
                 <Field label="תחילת תוקף *">
                   <input
                     required
                     type="date"
+                    min={initial ? undefined : today()}
                     value={form.startsOn}
                     onChange={(e) => set('startsOn', e.target.value)}
                   />
@@ -296,10 +458,45 @@ export function NewGuarantee({
                   <input
                     type="date"
                     value={form.alertOn ?? ''}
-                    onChange={(e) => set('alertOn', e.target.value || null)}
+                    onChange={(e) => {
+                      setAlertEdited(true);
+                      set('alertOn', e.target.value || null);
+                    }}
                   />
                 </Field>
               </div>
+              {!form.facilityId && (
+                <>
+                  <div className="form-section-title">תמחור עסקה ללא מסגרת · בסיס 360 ימים</div>
+                  <div className="form-grid">
+                    {(
+                      [
+                        ['annualRateBps', 'עמלה שנתית %', 100],
+                        ['minFeeMinor', 'עמלת מינימום ₪', 100],
+                        ['documentFeeMinor', 'עמלת מסמכים ₪', 100],
+                        ['vatBps', 'מע״מ %', 100],
+                      ] as const
+                    ).map(([key, label, scale]) => (
+                      <Field key={key} label={label}>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          disabled={!!initial}
+                          required
+                          value={terms[key] / scale}
+                          onChange={(e) =>
+                            set('standaloneTerms', {
+                              ...terms,
+                              [key]: Math.round(Number(e.target.value) * scale),
+                            })
+                          }
+                        />
+                      </Field>
+                    ))}
+                  </div>
+                </>
+              )}
               <div className="form-section-title">פרטים משלימים</div>
               <div className="form-grid">
                 <Field label="מספר הזמנה / חוזה">
@@ -310,6 +507,7 @@ export function NewGuarantee({
                 </Field>
                 <Field label="פרונטר">
                   <select
+                    disabled={!!initial}
                     value={form.fronterId ?? ''}
                     onChange={(e) => set('fronterId', e.target.value || null)}
                   >
@@ -404,8 +602,9 @@ export function NewGuarantee({
                 </>
               )}
               <p className="form-note">
-                הבקשה תישמר בסטטוס באישור וסכום הקרן ישוריין מיד במסגרת. התמחור נשמר עם הבקשה ואינו
-                משתנה בעקבות עדכון תעריפי המסגרת.
+                {initial
+                  ? 'התיקונים יישמרו בטיוטה. לאחר השמירה יש להעביר שוב לאישור; סכום הקרן ישוריין בהגשה החוזרת.'
+                  : 'הבקשה תישמר בסטטוס באישור וסכום הקרן ישוריין במסגרת שנבחרה. בעסקה ללא מסגרת אין ניצול מסגרת לקוח. התמחור נשמר עם הבקשה.'}
               </p>
             </>
           )}
@@ -419,7 +618,7 @@ export function NewGuarantee({
             {step === 1 ? 'חזרה לפרטים' : 'ביטול'}
           </button>
           <button className="button primary" disabled={busy}>
-            {busy ? 'שומר…' : step === 0 ? 'המשך לבדיקה' : 'יצירת בקשה'}
+            {busy ? 'שומר…' : step === 0 ? 'המשך לבדיקה' : initial ? 'שמירת תיקונים' : 'יצירת בקשה'}
             <ArrowLeft size={17} />
           </button>
         </footer>

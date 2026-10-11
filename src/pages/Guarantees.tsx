@@ -23,7 +23,10 @@ export function Guarantees({
   pipeline = false,
   initialSearch = '',
   initialFacility = '',
-  initialStatus = '',
+  initialStatus,
+  queryPrefix = 'g',
+  issuedOnly = false,
+  allowNew = true,
 }: {
   bootstrap: Bootstrap;
   revision: number;
@@ -33,22 +36,31 @@ export function Guarantees({
   initialSearch?: string;
   initialFacility?: string;
   initialStatus?: string;
+  queryPrefix?: string;
+  issuedOnly?: boolean;
+  allowNew?: boolean;
 }) {
-  const [search, setSearch] = useQueryState('g.search', initialSearch);
+  const [search, setSearch] = useQueryState(`${queryPrefix}.search`, initialSearch);
   const [debounced, setDebounced] = useState(search);
   const [status, setStatus] = useQueryState(
-    'g.status',
-    initialStatus || (pipeline ? 'pipeline' : 'active'),
+    `${queryPrefix}.status`,
+    initialStatus ?? (pipeline ? 'pipeline' : 'active'),
     ['', 'pipeline', ...Object.keys(statuses)],
   );
-  const [facility, setFacility] = useQueryState('g.facility', initialFacility);
-  const [type, setType] = useQueryState('g.type', '', ['', ...Object.keys(guaranteeTypes)]);
-  const [page, setPage] = useQueryState('g.page', 1);
-  const [view, setView] = useQueryState<'list' | 'grid'>('g.view', 'list', ['list', 'grid']);
+  const [facility, setFacility] = useQueryState(`${queryPrefix}.facility`, initialFacility);
+  const [type, setType] = useQueryState(`${queryPrefix}.type`, '', [
+    '',
+    ...Object.keys(guaranteeTypes),
+  ]);
+  const [page, setPage] = useQueryState(`${queryPrefix}.page`, 1);
+  const [view, setView] = useQueryState<'list' | 'grid'>(`${queryPrefix}.view`, 'list', [
+    'list',
+    'grid',
+  ]);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
-  const [advanced, setAdvanced] = useQueryState('g.advanced', false),
-    [filters, setFilters] = useQueryState<Record<string, string>>('g.filters', {});
+  const [advanced, setAdvanced] = useQueryState(`${queryPrefix}.advanced`, false),
+    [filters, setFilters] = useQueryState<Record<string, string>>(`${queryPrefix}.filters`, {});
   function filter(key: string, value: string) {
     setFilters((x) => ({ ...x, [key]: value }));
     setPage(1);
@@ -66,6 +78,7 @@ export function Guarantees({
     facilityId: facility,
     type,
     page: String(page),
+    ...(issuedOnly ? { issuedOnly: 'true', fronterMode: 'external' } : {}),
   });
   const { data, loading, error } = useApi<{ items: Guarantee[]; total: number; pageSize: number }>(
     `/guarantees?${query}`,
@@ -89,7 +102,13 @@ export function Guarantees({
       <div className="page-heading">
         <div>
           <div className="eyebrow">מרחב הערבויות</div>
-          <h1>{pipeline ? 'בקשות בתהליך' : 'כל הערבויות'}</h1>
+          <h1>
+            {issuedOnly
+              ? 'ערבויות שהונפקו באמצעות פרונטר'
+              : pipeline
+                ? 'בקשות בתהליך'
+                : 'כל הערבויות'}
+          </h1>
           <p>{pipeline ? 'כל בקשה, השלב שלה והפעולה הבאה.' : 'ניהול ומעקב לאורך כל חיי הערבות.'}</p>
         </div>
         <div className="button-group">
@@ -99,7 +118,7 @@ export function Guarantees({
               {exporting ? 'מכין קובץ…' : 'ייצוא Excel'}
             </button>
           )}
-          {can(bootstrap.user.role, 'write') && (
+          {allowNew && can(bootstrap.user.role, 'write') && (
             <button className="button primary" onClick={onNew}>
               <Plus size={18} />
               בקשה חדשה
