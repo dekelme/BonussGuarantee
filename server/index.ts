@@ -20,10 +20,14 @@ import { portfolio } from './portfolio';
 import { deny, requirePermission, type AppContext } from './http';
 import type { Company, Beneficiary, Fronter } from '../shared/domain';
 import { developmentReports } from './development-reports';
+import { documentWorkflow } from './document-workflow';
+import { trackingExport } from './tracking-export';
 const app = new Hono<AppContext>();
-app.use(
-  '/api/*',
-  bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: 'הבקשה גדולה מדי' }, 413) }),
+app.use('/api/*', async (c, next) =>
+  bodyLimit({
+    maxSize: c.req.path === '/api/documents/upload' ? 1500 * 1024 : 64 * 1024,
+    onError: (ctx) => ctx.json({ error: 'הבקשה גדולה מדי' }, 413),
+  })(c, next),
 );
 app.use('/api/*', async (c, next) => {
   c.header('Cache-Control', 'no-store');
@@ -76,6 +80,8 @@ app.route('/api/settings', settings);
 app.route('/api', paymentNotices);
 app.route('/api', guarantees);
 app.route('/api', documents);
+app.route('/api', documentWorkflow);
+app.route('/api', trackingExport);
 app.route('/api', alerts);
 app.route('/api', agents);
 app.route('/api', history);
@@ -104,6 +110,16 @@ app.get('/api/audit', async (c) => {
 });
 app.notFound((c) => c.json({ error: 'הנתיב אינו קיים' }, 404));
 app.onError((err, c) => {
+  if (err.message.includes('CUSTOMER_DOCUMENTS_REQUIRED'))
+    return c.json(
+      {
+        error:
+          'לפני הנפקה נדרשים טופס בקשה חתום, אישור נוסח חתום, נספח עמלות חתום והמחאת זכות אם הוגדרה כחובה',
+      },
+      422,
+    );
+  if (err.message.includes('CUSTOMER_SIGNATURE_INVALID'))
+    return c.json({ error: 'האישור אינו תואם לגרסת המסמך ולתנאים הנוכחיים' }, 422);
   if (
     ['ISSUANCE_DOCUMENTS_REQUIRED', 'WORDING_REVIEW_INVALID', 'ISSUANCE_EVIDENCE_INVALID'].some(
       (code) => err.message.includes(code),

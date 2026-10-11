@@ -58,6 +58,7 @@ export function Guarantees({
     'grid',
   ]);
   const [exporting, setExporting] = useState(false);
+  const [exportFormat, setExportFormat] = useState('tracking');
   const [exportError, setExportError] = useState('');
   const [advanced, setAdvanced] = useQueryState(`${queryPrefix}.advanced`, false),
     [filters, setFilters] = useQueryState<Record<string, string>>(`${queryPrefix}.filters`, {});
@@ -88,9 +89,17 @@ export function Guarantees({
     setExporting(true);
     setExportError('');
     try {
-      const rows = await api<Guarantee[]>(`/export?${query}`);
-      const { exportGuarantees } = await import('../lib/export');
-      await exportGuarantees(rows);
+      if (exportFormat === 'tracking') {
+        const data = await api<{ rows: (string | number | null)[][]; asOf: string }>(
+          `/tracking-export?${query}`,
+        );
+        const { exportTracking } = await import('../lib/export');
+        await exportTracking(data);
+      } else {
+        const rows = await api<Guarantee[]>(`/export?${query}`);
+        const { exportGuarantees } = await import('../lib/export');
+        await exportGuarantees(rows);
+      }
     } catch (e) {
       setExportError((e as Error).message);
     } finally {
@@ -113,10 +122,20 @@ export function Guarantees({
         </div>
         <div className="button-group">
           {can(bootstrap.user.role, 'export') && (
-            <button className="button secondary" disabled={exporting} onClick={exportExcel}>
-              <Download size={17} />
-              {exporting ? 'מכין קובץ…' : 'ייצוא Excel'}
-            </button>
+            <>
+              <select
+                aria-label="פורמט ייצוא Excel"
+                value={exportFormat}
+                onChange={(e) => setExportFormat(e.target.value)}
+              >
+                <option value="tracking">טבלת המעקב הקיימת</option>
+                <option value="system">נתוני המערכת</option>
+              </select>
+              <button className="button secondary" disabled={exporting} onClick={exportExcel}>
+                <Download size={17} />
+                {exporting ? 'מכין קובץ…' : 'ייצוא Excel'}
+              </button>
+            </>
           )}
           {allowNew && can(bootstrap.user.role, 'write') && (
             <button className="button primary" onClick={onNew}>

@@ -1,5 +1,6 @@
 import { useQueryState } from '../lib/query-state';
 import { DocumentsPanel } from './DocumentsPanel';
+import { DocumentWorkflowPanel } from './DocumentWorkflowPanel';
 import { IssuancePanel } from './IssuancePanel';
 import { HistoryPanel } from './HistoryPanel';
 import { useState, type FormEvent } from 'react';
@@ -237,14 +238,9 @@ export function GuaranteeDetail({
               {tab === 'pricing' && (
                 <>
                   {can(role, 'export') && (
-                    <a
-                      className="button secondary"
-                      href={`/api/guarantees/${g.id}/payment-notice`}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      הפקת נספח עמלות להדפסה
-                    </a>
+                    <button className="button secondary" onClick={() => setTab('documents')}>
+                      הפקת נספח עמלות מהתבנית
+                    </button>
                   )}
                   <p className="form-note">
                     תמונת התמחור שנשמרה בעת יצירת הבקשה. שינויים בסכום או בתקופה מתועדים בנפרד ואינם
@@ -270,13 +266,22 @@ export function GuaranteeDetail({
                 </>
               )}
               {tab === 'documents' && (
-                <DocumentsPanel
-                  entityId={id}
-                  entityType="guarantee"
-                  documents={data!.documents}
-                  editable={can(role, 'write')}
-                  onSaved={onChanged}
-                />
+                <>
+                  <DocumentWorkflowPanel
+                    guarantee={g}
+                    user={bootstrap.user}
+                    documents={data!.documents}
+                    revision={revision}
+                    onSaved={onChanged}
+                  />
+                  <DocumentsPanel
+                    entityId={id}
+                    entityType="guarantee"
+                    documents={data!.documents}
+                    editable={can(role, 'write')}
+                    onSaved={onChanged}
+                  />
+                </>
               )}
               {tab === 'history' && (
                 <HistoryPanel entityType="guarantee" entityId={id} revision={revision} />

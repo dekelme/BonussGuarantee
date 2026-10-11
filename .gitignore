@@ -8,3 +8,4 @@ test-results/
 docs/source-extracts/
 *.log
 tmp/
+server/templates/*.docx

@@ -84,7 +84,7 @@ issuance.post('/guarantees/:id/wording-review', async (c) => {
   await c.env.DB.batch(
     versionedStatements(c.env.DB, 'requests', id, x.version, [
       c.env.DB.prepare(
-        'INSERT INTO wording_reviews(id,requestId,documentId,decision,termsJson,actor,reference,reason) SELECT ?,requestId,?,?,termsJson,?,?,? FROM guarantee_contract_terms WHERE requestId=?',
+        'INSERT INTO wording_reviews(id,requestId,documentId,decision,termsJson,baseTermsJson,actor,reference,reason) SELECT ?,requestId,?,?,termsJson,baseTermsJson,?,?,? FROM customer_document_terms WHERE requestId=?',
       ).bind(reviewId, x.documentId, x.decision, user.id, x.reference, x.reason, id),
       eventStatement(c.env.DB, {
         entityType: 'guarantee',

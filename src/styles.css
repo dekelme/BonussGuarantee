@@ -1643,6 +1643,26 @@ input:read-only {
 details {
   margin-top: 10px;
 }
+.document-workflow {
+  margin-bottom: 24px;
+}
+.document-workflow fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.document-workflow td small {
+  display: block;
+  margin-top: 4px;
+}
+.document-workflow summary {
+  font-size: 12px;
+}
+.page-heading select[aria-label='פורמט ייצוא Excel'] {
+  width: auto;
+  max-width: 220px;
+}
 summary {
   cursor: pointer;
   color: #80a5b8;

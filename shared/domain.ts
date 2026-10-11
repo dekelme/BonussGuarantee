@@ -112,6 +112,9 @@ export interface Facility {
   version: number;
 }
 export interface Pricing {
+  startsOn?: string;
+  endsOn?: string;
+  minFeeMinor?: number;
   principalMinor: number;
   days: number;
   annualRateBps: number;
@@ -398,6 +401,8 @@ export function price(
   return {
     principalMinor,
     days,
+    startsOn,
+    endsOn,
     annualRateBps: rate,
     basis,
     appliedRules: applied,
@@ -405,6 +410,7 @@ export function price(
     utilizationTiming,
     calculatedMinor,
     minimumApplied: feeMinor > calculatedMinor,
+    minFeeMinor: f.minFeeMinor,
     feeMinor,
     documentFeeMinor,
     vatBps: f.vatBps,

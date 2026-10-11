@@ -251,7 +251,7 @@ guarantees.post('/guarantees', async (c) => {
           reason: 'פתיחת בקשת ערבות',
         }),
         c.env.DB.prepare(
-          'UPDATE requests SET guarantorId=?,guarantorName=?,guarantorRegistration=?,groupSnapshot=?,alertOn=? WHERE id=?',
+          'UPDATE requests SET guarantorId=?,guarantorName=?,guarantorRegistration=?,groupSnapshot=?,alertOn=?,customerWorkflow=1 WHERE id=?',
         ).bind(
           input.guarantorId ?? null,
           guarantor?.name ?? null,

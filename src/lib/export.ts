@@ -4,6 +4,64 @@ import { actualUtilization, committedUtilization } from '../../shared/facility-v
 import { releaseEligibleOn } from '../../shared/release';
 import type { CommissionEntry } from '../../shared/agents';
 import { creditClasses, type CreditClass, type CreditReport } from '../../shared/credit-conversion';
+import trackingTemplate from '../../shared/tracking-template.json';
+export async function exportTracking(data: { rows: (string | number | null)[][]; asOf: string }) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('גיליון1', {
+    views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }],
+  });
+  sheet.columns = trackingTemplate.headers.map((header, i) => ({
+    header,
+    key: String(i),
+    width: [3, 10, 20, 24].includes(i) ? 32 : 23,
+  }));
+  for (const row of data.rows)
+    sheet.addRow(
+      row.map((value, i) =>
+        [11, 12, 13].includes(i) && typeof value === 'string'
+          ? new Date(value + 'T00:00:00Z')
+          : value,
+      ),
+    );
+  for (const i of [11, 12, 13]) sheet.getColumn(i + 1).numFmt = 'dd/mm/yyyy';
+  for (const i of [22, 25, 26, 28]) sheet.getColumn(i + 1).numFmt = '0.00%';
+  sheet.getRow(1).height = 60;
+  sheet.eachRow((row) =>
+    row.eachCell((cell) => {
+      cell.alignment = { wrapText: true, vertical: 'middle', readingOrder: 'rtl' };
+    }),
+  );
+  const aux = workbook.addWorksheet('תאי עזר', { views: [{ rightToLeft: true }] });
+  for (const row of trackingTemplate.aux) aux.addRow(row);
+  aux.getColumn(2).width = 35;
+  aux.getColumn(4).width = 24;
+  aux.getColumn(5).width = 20;
+  aux.getColumn(7).width = 42;
+  aux.getColumn(8).width = 95;
+  aux.eachRow((row) => {
+    row.height = Math.max(48, 16 * Math.ceil(String(row.getCell(8).value || '').length / 85));
+    row.eachCell((cell) => {
+      cell.alignment = { wrapText: true, vertical: 'middle', readingOrder: 'rtl' };
+    });
+  });
+  aux.addRow([]);
+  aux.addRow(['', 'מועד ייצוא', data.asOf]);
+  const note = aux.addRow([
+    '',
+    'נתונים חסרים נשארים ריקים. עמלת תיווך היא סכום העמלות המתועדות לפני מע״מ; יתרה ומשקל מחושבים על פני כל התיק.',
+  ]);
+  aux.mergeCells(note.number, 2, note.number, 8);
+  note.getCell(2).alignment = { wrapText: true, readingOrder: 'rtl' };
+  note.height = 32;
+  await downloadWorkbook(workbook, sheet, 'guarantee-tracking', [
+    '15',
+    '16',
+    '18',
+    '19',
+    '27',
+    '29',
+  ]);
+}
 export async function exportCreditConversion(data: CreditReport) {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('המרה לאשראי', {

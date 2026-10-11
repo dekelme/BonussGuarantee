@@ -7,6 +7,8 @@ import { syncSeries } from '../server/indexation';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { today } from '../shared/domain';
 import { issuanceAlerts } from '../server/issuance';
+import JSZip from 'jszip';
+import { emptyDocumentData, DOCX_MIME } from '../shared/document-workflow';
 let db: DatabaseSync, env: Env;
 const testPassword = 'Testing-only-5824';
 class Statement {
@@ -109,6 +111,32 @@ async function prepareExternalIssuance(id: string, operator: string, approver: s
     return ((await r.json()) as { id: string }).id;
   };
   const draftId = await doc('נוסח ערבות');
+  for (const [kind, sourceKind, signedKind] of [
+    ['request', 'טופס בקשה', 'טופס בקשה חתום'],
+    ['draft', 'נוסח ערבות', 'אישור נוסח חתום'],
+    ['fees', 'נספח עמלות', 'נספח עמלות חתום'],
+  ] as const) {
+    const sourceId = kind === 'draft' ? draftId : await doc(sourceKind);
+    const documentId = await doc(signedKind);
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/customer-signature',
+          {
+            kind,
+            version,
+            sourceId,
+            documentId,
+            signerName: 'Test customer',
+            signedOn: today(),
+            verified: true,
+            reason: 'Signed copy verified',
+          },
+          operator,
+        )
+      ).status,
+    ).toBe(201);
+  }
   const review = await request(
     `/guarantees/${id}/wording-review`,
     {
@@ -156,6 +184,348 @@ const input = {
   notes: '',
 };
 describe('Authenticated application integration', () => {
+  it('generates private Word files from saved pricing, records immutable snapshots and rejects missing or stale document data', async () => {
+    const admin = await login('admin'),
+      viewer = await login('viewer');
+    db.exec("UPDATE facilities SET minFeeMinor=200000 WHERE id='f'");
+    const { id } = (await (await request('/guarantees', input, admin)).json()) as { id: string };
+    const generate = { kind: 'fees', version: 1, profileVersion: 0 };
+    expect(
+      (await request('/guarantees/' + id + '/generate-document', generate, viewer)).status,
+    ).toBe(403);
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/generate-document',
+          { ...generate, kind: 'draft' },
+          admin,
+        )
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/generate-document',
+          { ...generate, profileVersion: 1 },
+          admin,
+        )
+      ).status,
+    ).toBe(409);
+    const generated = await request('/guarantees/' + id + '/generate-document', generate, admin);
+    expect(generated.status, await generated.clone().text()).toBe(201);
+    const doc = (await generated.json()) as { id: string; url: string };
+    expect((await request(doc.url.replace('/api', ''))).status).toBe(401);
+    const download = await request(doc.url.replace('/api', ''), undefined, admin);
+    expect(download.headers.get('content-type')).toContain(DOCX_MIME);
+    const zip = await JSZip.loadAsync(await download.arrayBuffer());
+    const xml = await zip.file('word/document.xml')!.async('string');
+    expect(xml).toContain('2,001');
+    expect(xml).not.toContain('{{');
+    expect(() =>
+      db.prepare("UPDATE document_files SET sha256='changed' WHERE documentId=?").run(doc.id),
+    ).toThrow('IMMUTABLE_AUDIT');
+    const info = await request('/guarantees/' + id + '/document-workflow', undefined, admin);
+    expect(info.status, await info.clone().text()).toBe(200);
+    expect(((await info.json()) as { required: boolean }).required).toBe(true);
+  });
+  it('requires all current signed customer documents before issue, with assignment controlled by managers', async () => {
+    const admin = await login('admin'),
+      operator = await login('operator');
+    const { id } = (await (await request('/guarantees', input, admin)).json()) as { id: string };
+    const data = {
+      ...emptyDocumentData(),
+      purpose: 'Contract performance',
+      wording: 'Customer wording',
+      contractAmountMinor: 500000,
+      contractEndsOn: input.endsOn,
+      assignmentRequired: true,
+      assignmentReason: 'Customer agreement requires assignment',
+      debtorName: 'Contract payer',
+      contractAmountWords: 'Five thousand',
+    };
+    const body = { version: 0, requestVersion: 1, data, reason: 'Document details' };
+    expect((await request('/guarantees/' + id + '/document-data', body, operator)).status).toBe(
+      403,
+    );
+    expect((await request('/guarantees/' + id + '/document-data', body, admin)).status).toBe(200);
+    expect((await request('/guarantees/' + id + '/document-data', body, admin)).status).toBe(409);
+    for (const [action, version] of [
+      ['approve', 1],
+      ['payment', 2],
+    ] as const)
+      expect(
+        (
+          await request(
+            '/guarantees/' + id + '/actions',
+            { action, version, reason: 'Checked' },
+            admin,
+          )
+        ).status,
+      ).toBe(200);
+    await prepareExternalIssuance(id, admin, admin);
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/actions',
+          { action: 'issue', version: 3, reason: 'Issue' },
+          admin,
+        )
+      ).status,
+    ).toBe(422);
+    const assignment = (await (
+      await request(
+        '/guarantees/' + id + '/generate-document',
+        { kind: 'assignment', version: 3, profileVersion: 1 },
+        admin,
+      )
+    ).json()) as { id: string };
+    const doc = await request(
+      '/documents/upload',
+      {
+        entityId: id,
+        entityType: 'guarantee',
+        name: 'Signed assignment',
+        kind: 'המחאת זכות חתומה',
+        version: 1,
+        mime: 'application/pdf',
+        base64: Buffer.from('%PDF-1.7\nTest fixture').toString('base64'),
+      },
+      admin,
+    );
+    expect(doc.status, await doc.clone().text()).toBe(201);
+    const signed = (await doc.json()) as { id: string };
+    const signature = {
+      kind: 'assignment',
+      version: 3,
+      sourceId: assignment.id,
+      documentId: signed.id,
+      signerName: 'Customer',
+      signedOn: today(),
+      verified: true,
+      reason: 'Original signed copy checked',
+    };
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/customer-signature',
+          { ...signature, verified: false },
+          admin,
+        )
+      ).status,
+    ).toBe(422);
+    expect(
+      (await request('/guarantees/' + id + '/customer-signature', signature, admin)).status,
+    ).toBe(201);
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/actions',
+          { action: 'issue', version: 3, reason: 'Issue' },
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+  });
+  it('invalidates signed generated documents after legal changes while tracking-only edits retain approvals', async () => {
+    const admin = await login('admin');
+    const { id } = (await (await request('/guarantees', input, admin)).json()) as { id: string };
+    const data = {
+      ...emptyDocumentData(),
+      purpose: 'Original purpose',
+      wording: 'Customer wording',
+      contractAmountMinor: 100000,
+      contractEndsOn: input.endsOn,
+    };
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/document-data',
+          { version: 0, requestVersion: 1, data, reason: 'Original data' },
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+    const generated = (await (
+      await request(
+        '/guarantees/' + id + '/generate-document',
+        { kind: 'draft', version: 1, profileVersion: 1 },
+        admin,
+      )
+    ).json()) as { id: string };
+    const linked = (await (
+      await request(
+        '/documents',
+        {
+          entityId: id,
+          entityType: 'guarantee',
+          name: 'Signed customer wording',
+          kind: 'אישור נוסח חתום',
+          url: 'https://example.test/signed',
+          version: 1,
+        },
+        admin,
+      )
+    ).json()) as { id: string };
+    const signature = {
+      kind: 'draft',
+      version: 1,
+      sourceId: generated.id,
+      documentId: linked.id,
+      signerName: 'Customer',
+      signedOn: today(),
+      verified: true,
+      reason: 'Checked signed draft',
+    };
+    expect(
+      (await request('/guarantees/' + id + '/customer-signature', signature, admin)).status,
+    ).toBe(201);
+    const review = {
+      documentId: generated.id,
+      version: 1,
+      decision: 'approved',
+      reference: 'Reviewed',
+      reason: 'Business review',
+    };
+    expect((await request('/guarantees/' + id + '/wording-review', review, admin)).status).toBe(
+      201,
+    );
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/document-data',
+          {
+            version: 1,
+            requestVersion: 1,
+            data: { ...data, legacyNumber: 'B-10' },
+            reason: 'Tracking number',
+          },
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      db.prepare('SELECT wordingApproved FROM issuance_readiness WHERE requestId=?').get(id)
+        ?.wordingApproved,
+    ).toBe(1);
+    expect(
+      db.prepare('SELECT COUNT(*) n FROM current_customer_signatures WHERE requestId=?').get(id)?.n,
+    ).toBe(1);
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/document-data',
+          {
+            version: 2,
+            requestVersion: 1,
+            data: { ...data, purpose: 'Changed legal purpose' },
+            reason: 'Customer changed terms',
+          },
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      db.prepare('SELECT wordingApproved FROM issuance_readiness WHERE requestId=?').get(id)
+        ?.wordingApproved,
+    ).toBe(0);
+    expect(
+      db.prepare('SELECT COUNT(*) n FROM current_customer_signatures WHERE requestId=?').get(id)?.n,
+    ).toBe(0);
+    const freshCopy = (await (
+      await request(
+        '/documents',
+        {
+          entityId: id,
+          entityType: 'guarantee',
+          name: 'New signed copy',
+          kind: 'אישור נוסח חתום',
+          url: 'https://example.test/new-signed',
+          version: 2,
+        },
+        admin,
+      )
+    ).json()) as { id: string };
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/customer-signature',
+          { ...signature, documentId: freshCopy.id },
+          admin,
+        )
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/customer-signature',
+          { ...signature, documentId: generated.id },
+          admin,
+        )
+      ).status,
+    ).toBe(422);
+  });
+  it('exports 31 tracking columns with actual filtered rows and leaves unknown values blank', async () => {
+    const admin = await login('admin'),
+      viewer = await login('viewer');
+    const { id } = (await (await request('/guarantees', input, admin)).json()) as { id: string };
+    // Historic rows predate the explicit owner field; their facility still identifies the owner.
+    db.prepare('UPDATE requests SET ownerId=NULL WHERE id=?').run(id);
+    const data = {
+      ...emptyDocumentData(),
+      legacyNumber: 'B-100',
+      collateralValueMinor: 50000,
+      fronterCostBps: 200,
+      realizationBps: 1250,
+      insuranceFlag: 1 as const,
+      extensionDeadline: input.endsOn,
+    };
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/document-data',
+          { version: 0, requestVersion: 1, data, reason: 'Tracking fields' },
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+    const response = await request('/tracking-export?status=approval', undefined, admin);
+    expect(response.status, await response.clone().text()).toBe(200);
+    const result = (await response.json()) as { rows: (string | number | null)[][] };
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]).toHaveLength(31);
+    expect(result.rows[0][1]).toBe('B-100');
+    expect(result.rows[0][13]).toBe(input.endsOn);
+    expect(result.rows[0][28]).toBe(0.125);
+    expect(result.rows[0][29]).toBe(500);
+    expect(result.rows[0][30]).toBe(1);
+    expect(result.rows[0][7]).toBeNull();
+    expect(result.rows[0][16]).toBe(0);
+    expect((await request('/tracking-export', undefined, viewer)).status).toBe(403);
+    expect(
+      (
+        (await (await request('/tracking-export?status=active', undefined, admin)).json()) as {
+          rows: unknown[];
+        }
+      ).rows,
+    ).toEqual([]);
+    expect(
+      (
+        await request(
+          '/documents/upload',
+          {
+            entityId: id,
+            entityType: 'guarantee',
+            name: 'Invalid file',
+            kind: 'נוסח לקוח',
+            version: 1,
+            mime: DOCX_MIME,
+            base64: Buffer.from('not a zip').toString('base64'),
+          },
+          admin,
+        )
+      ).status,
+    ).toBe(422);
+  });
   it('requires independent wording review, current terms and signed evidence before issuance', async () => {
     const operator = await login('operator'),
       approver = await login('approver'),
@@ -391,6 +761,38 @@ describe('Authenticated application integration', () => {
         await request(
           `/guarantees/${id}/issuance-evidence`,
           { ...proof, documentId: finalVersion.id },
+          operator,
+        )
+      ).status,
+    ).toBe(201);
+    const signedDraft = (await (
+      await request(
+        '/documents',
+        {
+          entityType: 'guarantee',
+          entityId: id,
+          name: 'Signed draft 2',
+          kind: 'אישור נוסח חתום',
+          version: 1,
+          url: 'https://example.test/signed-draft-2',
+        },
+        operator,
+      )
+    ).json()) as { id: string };
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/customer-signature',
+          {
+            kind: 'draft',
+            version: 3,
+            sourceId: documentId,
+            documentId: signedDraft.id,
+            signerName: 'Customer',
+            signedOn: today(),
+            verified: true,
+            reason: 'Replacement wording signed',
+          },
           operator,
         )
       ).status,
