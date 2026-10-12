@@ -361,6 +361,8 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
   if (!current) deny('הערבות לא נמצאה', 404);
   const g = current!;
   if (g.version !== input.version) deny('הרשומה השתנתה. יש לרענן ולנסות שוב.', 409);
+  if (input.action === 'amend')
+    deny('שינוי סכום / תקופה מתבצע בבקשת שינוי נפרדת בלשונית שינויים והחזרה', 422);
   let status;
   try {
     status = nextStatus(g.status, input.action, user.role);
@@ -389,21 +391,14 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
     deny('ניתן לסמן פקיעה רק לאחר תאריך הסיום', 422);
   if (input.action === 'external' && !input.externalNumber?.trim())
     deny('יש להזין מספר אצל הפרונטר', 422);
-  const amended = {
-    ...g,
-    principalMinor:
-      input.action === 'amend' ? (input.principalMinor ?? g.principalMinor) : g.principalMinor,
-    endsOn: input.action === 'amend' ? (input.endsOn ?? g.endsOn) : g.endsOn,
-    releaseOn: input.action === 'amend' ? (input.releaseOn ?? g.releaseOn) : g.releaseOn,
-  };
   let checkedFacility: Facility | undefined;
   let committeeReviewReference = g.committeeReviewReference ?? '';
   let committeeApprovalId = g.committeeApprovalId ?? null;
   let checks: ReturnType<typeof validateFacility> | undefined;
-  if (['submit', 'approve', 'issue', 'amend', 'reviewCommittee'].includes(input.action)) {
+  if (['submit', 'approve', 'issue', 'reviewCommittee'].includes(input.action)) {
     const f = await getFacility(c.env.DB, g.facilityId);
     if (!f) deny('מסגרת לא נמצאה', 404);
-    const parsed = requestSchema.parse(amended);
+    const parsed = requestSchema.parse(g);
     checks = validateFacility(parsed, f, g.status === 'draft' ? 0 : g.principalMinor);
     const failures = checks.filter((v) => !v.pass);
     if (failures.length) deny(failures.map((v) => v.label).join(' · '), 422);
@@ -413,7 +408,7 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
     if (input.action === 'reviewCommittee' && !committee)
       deny('אין אישור ועדה נדרש לבדיקה במסגרת זו', 422);
     if (committee?.restrictions.trim()) {
-      if (['approve', 'amend', 'reviewCommittee'].includes(input.action)) {
+      if (['approve', 'reviewCommittee'].includes(input.action)) {
         requirePermission(user, 'sensitive');
         if (!input.reference.trim())
           deny('נדרשת אסמכתה לבדיקת עמידה במגבלות הוועדה בידי מנהל עסקי', 422);
@@ -429,16 +424,12 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
     ? new Date().toISOString()
     : g.releasedAt;
   const externalNumber = input.action === 'external' ? input.externalNumber! : g.externalNumber;
-  const valuation =
-    amended.principalMinor !== g.principalMinor
-      ? await calculateValuation(c.env.DB, id, amended.principalMinor)
-      : undefined;
   const after = {
-    ...amended,
+    ...g,
     status,
     releasedAt,
     externalNumber,
-    indexedMinor: valuation?.indexedMinor ?? g.indexedMinor,
+    indexedMinor: g.indexedMinor,
     approvedBy:
       input.action === 'approve' ? user.id : input.action === 'sendBack' ? null : g.approvedBy,
     paymentReference:
@@ -478,10 +469,10 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
       `UPDATE requests SET status=?,principalMinor=?,indexedMinor=?,endsOn=?,releaseOn=?,releasedAt=?,externalNumber=?,approvedBy=?,paymentReference=?,committeeApprovalId=?,committeeReviewReference=?,version=version+1 WHERE id=? AND version=?`,
     ).bind(
       status!,
-      amended.principalMinor,
+      g.principalMinor,
       after.indexedMinor,
-      amended.endsOn,
-      amended.releaseOn,
+      g.endsOn,
+      g.releaseOn,
       releasedAt,
       externalNumber,
       after.approvedBy,
@@ -491,9 +482,6 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
       id,
       input.version,
     ),
-    ...(valuation?.parts.length
-      ? [calculationStatement(c.env.DB, id, amended.principalMinor, valuation, user.id)]
-      : []),
     eventStatement(c.env.DB, {
       entityType: 'guarantee',
       entityId: id,

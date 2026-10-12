@@ -9,11 +9,12 @@ import {
   DOCX_MIME,
   MAX_DOCUMENT_BYTES,
 } from '../shared/document-workflow';
-import { today, guaranteeTypes, dayCount } from '../shared/domain';
+import { today, dayCount } from '../shared/domain';
 import { eventStatement, getGuarantee, guardedStatements, versionedStatements } from './db';
 import { deny, requirePermission, type AppContext } from './http';
 import { fillTemplate, templateHash, validateDocument } from './document-templates';
 
+import { documentFields } from './document-fields';
 export const documentWorkflow = new Hono<AppContext>();
 export async function getDocumentProfile(db: D1Database, id: string) {
   const p = await db
@@ -25,9 +26,6 @@ export async function getDocumentProfile(db: D1Database, id: string) {
     version: p?.version ?? 0,
   };
 }
-const amount = (minor: number) =>
-  new Intl.NumberFormat('he-IL', { maximumFractionDigits: 2 }).format(minor / 100);
-const date = (s: string) => s.split('-').reverse().join('/');
 const kindSchema = z.enum(['request', 'draft', 'fees', 'assignment']);
 documentWorkflow.get('/guarantees/:id/document-workflow', async (c) => {
   const id = c.req.param('id');
@@ -169,80 +167,7 @@ documentWorkflow.post('/guarantees/:id/generate-document', async (c) => {
     deny('נדרשים הסכמה להמחאה, חייב, מספר חוזה, מטרה וסכום החוזה במספרים ובמילים', 422);
   if (x.kind === 'assignment' && p.contractCurrency !== 'ILS')
     deny('תבנית המחאת הזכות שסופקה היא בשקלים; נדרשת תבנית מתאימה לחוזה במטבע אחר', 422);
-  const owner = await c.env.DB.prepare('SELECT name,registration FROM companies WHERE id=?')
-    .bind(g.ownerId ?? g.companyId)
-    .first<{ name: string; registration: string }>();
-  const company = await c.env.DB.prepare('SELECT name,registration FROM companies WHERE id=?')
-    .bind(g.companyId)
-    .first<{ name: string; registration: string }>();
-  const b = await c.env.DB.prepare('SELECT address FROM beneficiaries WHERE id=?')
-    .bind(g.beneficiaryId)
-    .first<{ address: string }>();
-  const bases = (
-    await c.env.DB.prepare(
-      'SELECT s.name,v.period,v.value,c.weightBps FROM index_components c JOIN index_values v ON v.id=c.baseValueId JOIN index_series s ON s.code=v.seriesCode WHERE c.requestId=? ORDER BY c.rowid',
-    )
-      .bind(id)
-      .all<{ name: string; period: string; value: number; weightBps: number }>()
-  ).results;
-  const indexation = bases.length
-    ? bases.map((b) => b.name + ' (' + b.weightBps / 100 + '%)').join('; ')
-    : 'ללא הצמדה';
-  const baseIndex = bases.length ? bases.map((b) => b.period + ': ' + b.value).join('; ') : 'לא חל';
-  const fields: Record<string, string> = {
-    date: date(today()),
-    reference: p.wordingReference || g.externalNumber || g.number || 'בקשה ' + g.id.slice(0, 8),
-    contractNumber: agreementReference || '________',
-    principal: amount(g.pricing.principalMinor),
-    principalCurrency: amount(g.principalMinor) + ' ' + g.currency,
-    indexation,
-    baseIndex,
-    indexationFull: indexation + (bases.length ? ' · ' + baseIndex : ''),
-    startsOn: date(g.startsOn),
-    endsOn: date(g.endsOn),
-    period:
-      date(g.startsOn) +
-      ' – ' +
-      date(g.endsOn) +
-      ' (' +
-      g.pricing.days +
-      ' ימים; בסיס ' +
-      g.pricing.basis +
-      ')',
-    annualRate: String(g.pricing.annualRateBps / 100),
-    fee: amount(g.pricing.feeMinor),
-    documentFee: amount(g.pricing.documentFeeMinor),
-    feeTotal: amount(g.pricing.feeMinor + g.pricing.documentFeeMinor),
-    minFee:
-      g.pricing.minFeeMinor !== undefined
-        ? amount(g.pricing.minFeeMinor)
-        : g.pricing.minimumApplied
-          ? amount(g.pricing.feeMinor)
-          : p.legacyMinimumFeeMinor !== null
-            ? amount(p.legacyMinimumFeeMinor)
-            : '________',
-    companyName: company!.name,
-    companyRegistration: company!.registration,
-    companyFull: company!.name + ' · ח.פ ' + company!.registration,
-    ownerName: owner!.name,
-    ownerRegistration: owner!.registration,
-    beneficiaryName: g.beneficiaryName,
-    beneficiaryAddress: b?.address || '________',
-    type: guaranteeTypes[g.type],
-    purpose: p.purpose,
-    contractAmount: p.contractAmountMinor === null ? '________' : amount(p.contractAmountMinor),
-    contractAmountCurrency:
-      p.contractAmountMinor === null
-        ? '________'
-        : amount(p.contractAmountMinor) + ' ' + p.contractCurrency,
-    contractEndsOn: p.contractEndsOn ? date(p.contractEndsOn) : '________',
-    wording: p.wording,
-    existingChoice: p.wordingSource === 'existing' ? '☑' : '☐',
-    attachedChoice: p.wordingSource === 'attached' ? '☑' : '☐',
-    debtorName: p.debtorName,
-    debtorAlias: p.debtorAlias || p.debtorName,
-    contractAmountWords: p.contractAmountWords,
-  };
+  const fields = await documentFields(c.env.DB, g, p);
   const bytes = await fillTemplate(x.kind, fields);
   const terms = await c.env.DB.prepare(
     'SELECT termsJson FROM customer_document_terms WHERE requestId=?',
@@ -349,7 +274,7 @@ documentWorkflow.post('/documents/upload', async (c) => {
   const x = z
     .object({
       entityId: z.string(),
-      entityType: z.enum(['guarantee', 'facility']),
+      entityType: z.enum(['guarantee', 'facility', 'amendment']),
       name: z.string().trim().min(1).max(200),
       kind: z.string().trim().min(1).max(100),
       version: z.number().int().positive(),
@@ -371,7 +296,13 @@ documentWorkflow.post('/documents/upload', async (c) => {
     deny('גודל קובץ מרבי הוא 1MB; אפשר לקשר קובץ גדול ב־HTTPS', 422);
   if (
     !(await c.env.DB.prepare(
-      'SELECT id FROM ' + (x.entityType === 'facility' ? 'facilities' : 'requests') + ' WHERE id=?',
+      'SELECT id FROM ' +
+        (x.entityType === 'facility'
+          ? 'facilities'
+          : x.entityType === 'amendment'
+            ? 'guarantee_amendments'
+            : 'requests') +
+        ' WHERE id=?',
     )
       .bind(x.entityId)
       .first())

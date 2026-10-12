@@ -1,0 +1,440 @@
+import { useState, type FormEvent } from 'react';
+import { amendmentStatuses, type Amendment } from '../../shared/amendments';
+import { can, canReviewRecord, today, type Guarantee, type User } from '../../shared/domain';
+import { minorFromInput } from '../../shared/money';
+import { api, useApi } from '../lib/api';
+import { useQueryState } from '../lib/query-state';
+import { money, date } from '../lib/format';
+import { Field, ErrorBox, Loading } from '../components/ui';
+import { MoneyInput } from '../components/MoneyInput';
+import { DocumentsPanel } from './DocumentsPanel';
+
+const terminal = ['applied', 'rejected', 'cancelled'];
+export function AmendmentsPanel({
+  guarantee: g,
+  user,
+  revision,
+  onSaved,
+}: {
+  guarantee: Guarantee;
+  user: User;
+  revision: number;
+  onSaved: () => void;
+}) {
+  const list = useApi<Amendment[]>('/guarantees/' + g.id + '/amendments', revision);
+  const [selectedId, setSelectedId] = useQueryState('guarantee.change', list.data?.[0]?.id ?? '');
+  const record = useApi<Amendment>(selectedId ? '/amendments/' + selectedId : null, revision);
+  const [creating, setCreating] = useState(false),
+    [kind, setKind] = useState('amend'),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(''),
+    [action, setAction] = useState('');
+  const a = record.data?.requestId === g.id ? record.data : null,
+    editable = can(user.role, 'write');
+  const own = a && (a.createdBy === user.id || can(user.role, 'sensitive'));
+  const manager = a && can(user.role, 'sensitive') && canReviewRecord(user, a.createdBy);
+  const pending = list.data?.some((x) => !terminal.includes(x.status));
+  async function run(fn: () => Promise<unknown>) {
+    setBusy(true);
+    setError('');
+    try {
+      await fn();
+      setAction('');
+      onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function create(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    await run(async () => {
+      const result = await api<{ id: string }>('/guarantees/' + g.id + '/amendments', {
+        version: g.version,
+        kind,
+        principalMinor:
+          kind === 'earlyReturn' ? g.principalMinor : minorFromInput(String(f.get('amount'))),
+        endsOn: kind === 'earlyReturn' ? g.endsOn : f.get('endsOn'),
+        releaseOn: kind === 'earlyReturn' ? g.releaseOn : f.get('releaseOn'),
+        wording: f.get('wording') ?? '',
+        reason: f.get('reason'),
+      });
+      setSelectedId(result.id);
+      setCreating(false);
+    });
+  }
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!a) return;
+    const f = new FormData(e.currentTarget);
+    await run(() =>
+      api('/amendments/' + a.id + '/actions', {
+        action,
+        version: a.version,
+        reason: f.get('reason'),
+        reference: f.get('reference') ?? '',
+        verified: f.get('verified') === 'on',
+        liabilityEnded: f.get('liabilityEnded') === 'on',
+        ...(action === 'approve'
+          ? {
+              feeMinor: minorFromInput(String(f.get('fee'))),
+              additionalDocumentFeeMinor: minorFromInput(String(f.get('documentFee'))),
+              paidBeforeMinor: minorFromInput(String(f.get('paidBefore'))),
+              ...(a.kind === 'amend'
+                ? { minimumFeeMinor: minorFromInput(String(f.get('minimumFee'))) }
+                : {}),
+            }
+          : {}),
+      }),
+    );
+  }
+  async function generate(kind: 'draft' | 'fees') {
+    if (a)
+      await run(() =>
+        api('/amendments/' + a.id + '/generate-document', { version: a.version, kind }),
+      );
+  }
+  if (list.loading) return <Loading />;
+  return (
+    <section>
+      <h3>שינויים והחזרה מוקדמת</h3>
+      <p className="form-note">
+        הערבות המקורית נשארת בתוקף עד השלמת בקשת השינוי. בקשה להגדלה משריינת רק את תוספת הקרן. ביטול
+        הבקשה משחרר את השריון בלי לשנות את הערבות.
+      </p>
+      <ErrorBox message={error || list.error || record.error} />
+      {editable && !pending && ['active', 'expired'].includes(g.status) && !g.releasedAt && (
+        <button className="button primary" onClick={() => setCreating(!creating)}>
+          {creating ? 'סגירת הטופס' : 'בקשת שינוי / החזרה מוקדמת'}
+        </button>
+      )}
+      {creating && (
+        <form className="record-form" onSubmit={create}>
+          <div className="form-grid">
+            <Field label="סוג בקשה">
+              <select value={kind} onChange={(e) => setKind(e.target.value)}>
+                <option value="amend">הארכה / שינוי סכום</option>
+                <option value="earlyReturn">החזרה מוקדמת וביטול חבות</option>
+              </select>
+            </Field>
+            {kind === 'amend' && (
+              <>
+                <Field label="קרן הערבות לאחר השינוי">
+                  <MoneyInput name="amount" required defaultValue={g.principalMinor / 100} />
+                </Field>
+                <Field label="תוקף לאחר השינוי">
+                  <input name="endsOn" type="date" required min={today()} defaultValue={g.endsOn} />
+                </Field>
+                <Field label="שחרור צפוי לאחר השינוי">
+                  <input name="releaseOn" type="date" required defaultValue={g.releaseOn} />
+                </Field>
+              </>
+            )}
+          </div>
+          {kind === 'amend' && (
+            <Field label="נוסח ההארכה / השינוי שהתקבל">
+              <textarea
+                name="wording"
+                rows={7}
+                maxLength={24000}
+                required
+                placeholder="נוסח הלקוח כפי שנבדק מול המקור"
+              />
+            </Field>
+          )}
+          {kind === 'earlyReturn' && (
+            <p className="form-note">
+              שחרור מוקדם מחייב מסמך ביטול מפורש מהמוטב / המנפיק ואישור מנהל שהחבות הסתיימה. בקשת
+              הלקוח לבדה אינה משחררת קפסיטי.
+            </p>
+          )}
+          <Field label="סיבת הבקשה">
+            <textarea name="reason" minLength={3} maxLength={2000} required rows={2} />
+          </Field>
+          <button className="button primary" disabled={busy}>
+            שמירת טיוטת בקשה
+          </button>
+        </form>
+      )}
+      {list.data?.length ? (
+        <div className="amendment-list" aria-label="בקשות שינוי וגרסאות">
+          {list.data.map((x) => (
+            <button
+              key={x.id}
+              className={'button secondary ' + (selectedId === x.id ? 'active' : '')}
+              onClick={() => {
+                setSelectedId(x.id);
+                setAction('');
+                setCreating(false);
+              }}
+            >
+              {x.kind === 'amend' ? 'שינוי' : 'החזרה'} · {date(x.createdAt.slice(0, 10))} ·{' '}
+              {amendmentStatuses[x.status]}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="form-note">לא נפתחו בקשות שינוי.</p>
+      )}
+      {selectedId && record.loading ? (
+        <Loading />
+      ) : (
+        a && (
+          <>
+            <h3>
+              {a.kind === 'amend' ? 'בקשת הארכה / שינוי' : 'בקשת החזרה מוקדמת'} ·{' '}
+              {amendmentStatuses[a.status]}
+            </h3>
+            <p className="form-note">
+              נפתחה בידי {a.creatorName} · {date(a.createdAt.slice(0, 10))} · {a.id.slice(0, 8)} ·
+              גרסת מקור {a.baseVersion}
+            </p>
+            {g.version !== a.baseVersion && !terminal.includes(a.status) && (
+              <ErrorBox message="הערבות השתנתה מאז פתיחת הבקשה. יש לבטל את הבקשה ולפתוח בקשה עדכנית." />
+            )}
+            <table className="amendment-comparison">
+              <thead>
+                <tr>
+                  <th>נתון</th>
+                  <th>ערבות מקור</th>
+                  <th>לאחר השלמה</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>קרן</td>
+                  <td>{money(a.before.principalMinor)}</td>
+                  <td>{money(a.proposed.principalMinor)}</td>
+                </tr>
+                <tr>
+                  <td>תוקף</td>
+                  <td>{date(a.before.endsOn)}</td>
+                  <td>
+                    {a.kind === 'earlyReturn'
+                      ? 'סיום החבות לפי מסמך הביטול'
+                      : date(a.proposed.endsOn)}
+                  </td>
+                </tr>
+                <tr>
+                  <td>חיוב מצטבר כולל מע״מ</td>
+                  <td>{money(a.before.pricing.totalMinor)}</td>
+                  <td>{a.approvedPricing ? money(a.approvedPricing.totalMinor) : 'טרם אושר'}</td>
+                </tr>
+                {a.paidBeforeMinor !== null && (
+                  <tr>
+                    <td>סכום ששולם ונבדק</td>
+                    <td colSpan={2}>{money(a.paidBeforeMinor)}</td>
+                  </tr>
+                )}
+                {a.deltaMinor !== null && (
+                  <tr>
+                    <td>
+                      {a.deltaMinor < 0
+                        ? 'החזר ללקוח'
+                        : a.deltaMinor > 0
+                          ? 'השלמה לגבייה'
+                          : 'ללא הפרש לתשלום'}
+                    </td>
+                    <td colSpan={2}>{money(Math.abs(a.deltaMinor))}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+            <p>{a.proposed.reason}</p>
+            {a.kind === 'amend' && (
+              <details>
+                <summary>נוסח השינוי</summary>
+                <p className="amendment-wording">{a.proposed.wording}</p>
+              </details>
+            )}
+            {a.approvalReference && (
+              <p className="form-note">
+                אישור: {a.approvalReference} · {a.approvalReason}
+              </p>
+            )}
+            {a.settlementReference && (
+              <p className="form-note">אסמכתת התחשבנות: {a.settlementReference}</p>
+            )}
+            {editable && !terminal.includes(a.status) && (
+              <div className="button-group amendment-actions">
+                {a.kind === 'amend' && ['draft', 'approval'].includes(a.status) && (
+                  <button
+                    className="button secondary"
+                    disabled={busy}
+                    onClick={() => generate('draft')}
+                  >
+                    הפקת טיוטת שינוי
+                  </button>
+                )}
+                {a.kind === 'amend' && a.approvedPricing && (
+                  <button
+                    className="button secondary"
+                    disabled={busy}
+                    onClick={() => generate('fees')}
+                  >
+                    הפקת נספח עמלות לשינוי
+                  </button>
+                )}
+                {a.status === 'draft' && own && (
+                  <button className="button primary" onClick={() => setAction('submit')}>
+                    הגשה לאישור
+                  </button>
+                )}
+                {a.status === 'approval' && manager && (
+                  <>
+                    <button className="button primary" onClick={() => setAction('approve')}>
+                      בדיקה ואישור מנהל
+                    </button>
+                    <button className="button secondary" onClick={() => setAction('reject')}>
+                      דחיית הבקשה
+                    </button>
+                  </>
+                )}
+                {a.status === 'payment' && (
+                  <button className="button primary" onClick={() => setAction('settle')}>
+                    {(a.deltaMinor ?? 0) < 0 ? 'תיעוד החזר שבוצע' : 'תיעוד גבייה שבוצעה'}
+                  </button>
+                )}
+                {a.status === 'ready' && (
+                  <button className="button primary" onClick={() => setAction('apply')}>
+                    {a.kind === 'amend' ? 'רישום השלמת השינוי' : 'השלמת ביטול ושחרור קפסיטי'}
+                  </button>
+                )}
+                {a.status === 'ready' && a.settlementReference && can(user.role, 'sensitive') && (
+                  <button className="button secondary" onClick={() => setAction('reverse')}>
+                    תיעוד השבת כסף לפני ביטול
+                  </button>
+                )}
+                {own && !a.settlementReference && (
+                  <button className="button secondary" onClick={() => setAction('cancel')}>
+                    ביטול בקשת השינוי
+                  </button>
+                )}
+              </div>
+            )}
+            {action && (
+              <form className="record-form" onSubmit={save} key={a.id + action}>
+                {action === 'approve' && (
+                  <>
+                    <p className="form-note">
+                      תחשיב השוואה של כל תקופת הערבות לפי תנאי התמחור המקוריים:{' '}
+                      {money(a.suggestedPricing.totalMinor)} כולל מע״מ. זהו אומדן בלבד; חישוב ממועד
+                      השינוי וזכאות להחזר דורשים את תנאי ההסכם. המנהל מאשר את החיוב המצטבר הסופי
+                      והסכום ששולם בפועל.
+                    </p>
+                    <div className="form-grid">
+                      <Field label="עמלת ערבות מצטברת מאושרת לפני מע״מ">
+                        <MoneyInput
+                          name="fee"
+                          required
+                          defaultValue={
+                            a.kind === 'earlyReturn'
+                              ? a.before.pricing.feeMinor / 100
+                              : a.suggestedPricing.feeMinor / 100
+                          }
+                        />
+                      </Field>
+                      <Field label="עמלת מסמכים נוספת לשינוי לפני מע״מ">
+                        <MoneyInput name="documentFee" required defaultValue={0} />
+                      </Field>
+                      {a.kind === 'amend' && (
+                        <Field label="עמלת מינימום מאושרת לפי ההסכם">
+                          <MoneyInput
+                            name="minimumFee"
+                            required
+                            defaultValue={
+                              a.before.pricing.minFeeMinor !== undefined
+                                ? a.before.pricing.minFeeMinor / 100
+                                : a.before.pricing.minimumApplied
+                                  ? a.before.pricing.feeMinor / 100
+                                  : undefined
+                            }
+                          />
+                        </Field>
+                      )}
+                      <Field label="סך ששולם בפועל כולל מע״מ, לאחר החזרים קודמים">
+                        <MoneyInput
+                          name="paidBefore"
+                          required
+                          defaultValue={a.before.pricing.totalMinor / 100}
+                        />
+                      </Field>
+                    </div>
+                    <p className="form-note">
+                      עמלת המסמכים המקורית נשארת בחיוב המצטבר לפי התבנית שאינה מאפשרת את השבתה.
+                      ההפרש יחושב אוטומטית מהחיוב שאושר פחות הסכום ששולם ונבדק.
+                    </p>
+                    {a.kind === 'earlyReturn' && (
+                      <label className="check-line">
+                        <input type="checkbox" name="liabilityEnded" required />
+                        בדקתי מסמך ביטול מהמוטב / המנפיק ואישרתי שהחבות הסתיימה, גם לפני מועד התוקף
+                        המקורי
+                      </label>
+                    )}
+                  </>
+                )}
+                {action === 'apply' && (
+                  <p className="form-note">
+                    נדרש{' '}
+                    {a.kind === 'amend'
+                      ? 'נספח עמלות שינוי חתום ומסמך שינוי סופי מהמנפיק'
+                      : 'מסמך הביטול שאושר בידי המנהל'}
+                    . לאחר השלמה הנתונים והקפסיטי יתעדכנו יחד. המערכת מתעדת מסמך שהונפק מחוץ לה.
+                  </p>
+                )}
+                {action === 'reverse' && (
+                  <p className="form-note">
+                    יש להשיב בפועל את סכום ההתחשבנות: {money(Math.abs(a.deltaMinor ?? 0))}. פעולה זו
+                    מתעדת השבה שכבר בוצעה, ושומרת את ההתחשבנות והאסמכתאות הקודמות ביומן הביקורת.
+                  </p>
+                )}
+                {['approve', 'settle', 'reverse', 'apply'].includes(action) && (
+                  <>
+                    <Field label="אסמכתה">
+                      <input name="reference" required maxLength={300} />
+                    </Field>
+                    <label className="check-line">
+                      <input type="checkbox" name="verified" required />
+                      {action === 'approve'
+                        ? 'בדקתי את העותקים החתומים, תנאי ההסכם והסכום ששולם בפועל'
+                        : action === 'reverse'
+                          ? 'אימתתי שסכום ההתחשבנות הושב במלואו בפועל'
+                          : action === 'settle'
+                            ? 'אימתתי שהגבייה / ההחזר בוצעו בפועל ותואמים להפרש המאושר'
+                            : 'בדקתי שהמסמך הסופי והחתימות תואמים לבקשה המאושרת'}
+                    </label>
+                  </>
+                )}
+                <Field label="תיעוד / נימוק">
+                  <textarea name="reason" rows={2} required minLength={3} maxLength={2000} />
+                </Field>
+                <div className="button-group">
+                  <button className="button primary" disabled={busy}>
+                    שמירת הפעולה
+                  </button>
+                  <button type="button" className="button secondary" onClick={() => setAction('')}>
+                    סגירה
+                  </button>
+                </div>
+              </form>
+            )}
+            <h4>מסמכים לבקשה הזאת</h4>
+            <p className="form-note">
+              טופס בקשת שינוי חתום נדרש להגשה. בשינוי נדרשים גם טיוטה ואישור נוסח חתום לאישור מנהל,
+              ובהשלמה נספח עמלות חתום ושינוי סופי. בהחזרה נדרש מסמך ביטול ממוטב / מנפיק.
+            </p>
+            <DocumentsPanel
+              entityId={a.id}
+              entityType="amendment"
+              documents={a.documents}
+              editable={editable && !terminal.includes(a.status)}
+              onSaved={onSaved}
+            />
+          </>
+        )
+      )}
+    </section>
+  );
+}

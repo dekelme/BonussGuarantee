@@ -10,7 +10,7 @@ documents.post('/documents', async (c) => {
   const x = z
     .object({
       entityId: z.string(),
-      entityType: z.enum(['guarantee', 'facility']),
+      entityType: z.enum(['guarantee', 'facility', 'amendment']),
       name: z.string().min(1).max(200),
       kind: z.string().min(1).max(100),
       url: safeUrl.refine((v) => !!v),
@@ -19,7 +19,7 @@ documents.post('/documents', async (c) => {
     })
     .parse(await c.req.json());
   const exists = await c.env.DB.prepare(
-    `SELECT id FROM ${x.entityType === 'facility' ? 'facilities' : 'requests'} WHERE id=?`,
+    `SELECT id FROM ${x.entityType === 'facility' ? 'facilities' : x.entityType === 'amendment' ? 'guarantee_amendments' : 'requests'} WHERE id=?`,
   )
     .bind(x.entityId)
     .first();

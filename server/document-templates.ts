@@ -22,6 +22,18 @@ export async function fillTemplate(kind: TemplateKind, fields: Record<string, st
   const part = zip.file('word/document.xml');
   if (!part) throw new Error('תבנית מסמך לא תקינה');
   let xml = await part.async('string');
+  // A separate settlement line keeps the amount including VAT apart from the
+  // supplied template's cumulative pre-VAT total and its "plus VAT" suffix.
+  if (kind === 'fees' && fields.reconciliationNote) {
+    const marker = xml.indexOf('{{feeTotal}}');
+    const end = marker < 0 ? -1 : xml.indexOf('</w:p>', marker) + 6;
+    if (end < 6) throw new Error('חסר שדה סיכום עמלות בתבנית');
+    const note =
+      '<w:p><w:pPr><w:bidi/><w:jc w:val="right"/><w:spacing w:before="0" w:after="0" w:line="180" w:lineRule="exact"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr><w:t>' +
+      xmlEscape(fields.reconciliationNote) +
+      '</w:t></w:r></w:p>';
+    xml = xml.slice(0, end) + note + xml.slice(end);
+  }
   xml = xml.replace(/\{\{([A-Za-z]+)\}\}/g, (_match, key: string) => {
     if (!(key in fields)) throw new Error('שדה תבנית חסר: ' + key);
     return key === 'wording' ? '{{wording}}' : xmlEscape(fields[key]);

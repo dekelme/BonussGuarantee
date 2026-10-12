@@ -22,6 +22,7 @@ import type { Company, Beneficiary, Fronter } from '../shared/domain';
 import { developmentReports } from './development-reports';
 import { documentWorkflow } from './document-workflow';
 import { trackingExport } from './tracking-export';
+import { amendments } from './amendments';
 const app = new Hono<AppContext>();
 app.use('/api/*', async (c, next) =>
   bodyLimit({
@@ -82,6 +83,7 @@ app.route('/api', guarantees);
 app.route('/api', documents);
 app.route('/api', documentWorkflow);
 app.route('/api', trackingExport);
+app.route('/api', amendments);
 app.route('/api', alerts);
 app.route('/api', agents);
 app.route('/api', history);
@@ -110,6 +112,14 @@ app.get('/api/audit', async (c) => {
 });
 app.notFound((c) => c.json({ error: 'הנתיב אינו קיים' }, 404));
 app.onError((err, c) => {
+  if (err.message.includes('AMENDMENT_DOCUMENTS_REQUIRED'))
+    return c.json(
+      {
+        error:
+          'בקשת השינוי אינה מוכנה: נדרשים אישור מנהל, התחשבנות ומסמכים חתומים התואמים לגרסה הנוכחית',
+      },
+      422,
+    );
   if (err.message.includes('CUSTOMER_DOCUMENTS_REQUIRED'))
     return c.json(
       {

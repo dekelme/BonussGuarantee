@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { datetime } from '../lib/format';
 import { Empty, ErrorBox, Field } from '../components/ui';
 import { DOCX_MIME, MAX_DOCUMENT_BYTES } from '../../shared/document-workflow';
+import { amendmentDocumentKinds } from '../../shared/amendments';
 
 const kinds = [
   'טופס בקשה',
@@ -36,7 +37,7 @@ export function DocumentsPanel({
   onSaved,
 }: {
   entityId: string;
-  entityType: 'facility' | 'guarantee';
+  entityType: 'facility' | 'guarantee' | 'amendment';
   documents: DocumentLink[];
   editable: boolean;
   onSaved: () => void;
@@ -116,7 +117,7 @@ export function DocumentsPanel({
             </Field>
             <Field label="סוג מסמך">
               <select name="kind">
-                {kinds.map((kind) => (
+                {(entityType === 'amendment' ? amendmentDocumentKinds : kinds).map((kind) => (
                   <option key={kind}>{kind}</option>
                 ))}
               </select>

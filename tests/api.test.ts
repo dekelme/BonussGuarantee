@@ -1,9 +1,9 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { app } from '../server/index';
 import { hashPassword, tokenHash } from '../server/password';
-import { syncSeries } from '../server/indexation';
+import { syncSeries, revalue } from '../server/indexation';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { today } from '../shared/domain';
 import { issuanceAlerts } from '../server/issuance';
@@ -183,7 +183,344 @@ const input = {
   crmReference: '',
   notes: '',
 };
+async function amendmentDocument(id: string, kind: string, cookie: string, version = 1) {
+  const r = await request(
+    '/documents',
+    {
+      entityType: 'amendment',
+      entityId: id,
+      name: kind,
+      kind,
+      url: 'https://example.test/amendment-file',
+      version,
+      notes: 'Integration fixture',
+    },
+    cookie,
+  );
+  expect(r.status, await r.clone().text()).toBe(201);
+  return (await r.json()) as { id: string };
+}
+async function amendmentAction(
+  id: string,
+  action: string,
+  cookie: string,
+  extra: Record<string, unknown> = {},
+) {
+  const version = Number(
+    db.prepare('SELECT version FROM guarantee_amendments WHERE id=?').get(id)?.version,
+  );
+  return request(
+    '/amendments/' + id + '/actions',
+    {
+      version,
+      action,
+      reason: 'Test amendment action',
+      reference: 'TEST-REF',
+      verified: true,
+      ...extra,
+    },
+    cookie,
+  );
+}
+async function startAmendment(
+  requestId: string,
+  cookie: string,
+  principalMinor = 200000,
+  kind = 'amend',
+) {
+  const g = db.prepare('SELECT * FROM requests WHERE id=?').get(requestId)!;
+  const r = await request(
+    '/guarantees/' + requestId + '/amendments',
+    {
+      version: g.version,
+      kind,
+      principalMinor,
+      endsOn: g.endsOn,
+      releaseOn: g.releaseOn,
+      wording: 'Customer supplied amendment wording',
+      reason: 'Customer signed change request',
+    },
+    cookie,
+  );
+  expect(r.status, await r.clone().text()).toBe(201);
+  return (await r.json()) as { id: string };
+}
+async function issuedFixture(operator: string, approver: string) {
+  const { id } = (await (await request('/guarantees', input, operator)).json()) as { id: string };
+  for (const [action, version, cookie] of [
+    ['approve', 1, approver],
+    ['payment', 2, operator],
+  ] as const)
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/actions',
+          { action, version, reason: 'Fixture workflow' },
+          cookie,
+        )
+      ).status,
+    ).toBe(200);
+  await prepareExternalIssuance(id, operator, approver);
+  expect(
+    (
+      await request(
+        '/guarantees/' + id + '/actions',
+        { action: 'issue', version: 3, reason: 'Fixture issue' },
+        operator,
+      )
+    ).status,
+  ).toBe(200);
+  return id;
+}
+async function amendmentApprovalDocuments(id: string, operator: string, kind = 'amend') {
+  await amendmentDocument(id, 'טופס בקשת שינוי חתום', operator);
+  if (kind === 'amend') {
+    const version = Number(
+      db.prepare('SELECT version FROM guarantee_amendments WHERE id=?').get(id)?.version,
+    );
+    expect(
+      (
+        await request(
+          '/amendments/' + id + '/generate-document',
+          { version, kind: 'draft' },
+          operator,
+        )
+      ).status,
+    ).toBe(201);
+    await amendmentDocument(id, 'אישור נוסח שינוי חתום', operator);
+  } else await amendmentDocument(id, 'מסמך ביטול ממוטב / מנפיק', operator);
+}
+async function amendmentFinalDocuments(id: string, operator: string) {
+  await amendmentDocument(id, 'נספח עמלות שינוי חתום', operator);
+  await amendmentDocument(id, 'שינוי סופי', operator);
+}
 describe('Authenticated application integration', () => {
+  it('holds only incremental capacity and applies a verified amendment after approval, payment and final documents', async () => {
+    const operator = await login('operator'),
+      manager = await login('manager'),
+      approver = await login('approver'),
+      viewer = await login('viewer');
+    const id = await issuedFixture(operator, approver),
+      original = db.prepare('SELECT * FROM requests WHERE id=?').get(id)!,
+      pricing = JSON.parse(String(original.pricing));
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/actions',
+          { action: 'amend', version: 4, principalMinor: 200000, reason: 'Old shortcut' },
+          manager,
+        )
+      ).status,
+    ).toBe(422);
+    const a = await startAmendment(id, operator);
+    expect((await amendmentAction(a.id, 'submit', operator)).status).toBe(422);
+    await amendmentApprovalDocuments(a.id, operator);
+    expect((await amendmentAction(a.id, 'submit', operator)).status).toBe(200);
+    expect(
+      db.prepare('SELECT activeMinor,reservedMinor FROM facility_balances WHERE id=?').get('f'),
+    ).toEqual({ activeMinor: 100000, reservedMinor: 100000 });
+    const summary = (await (await request('/portfolio', undefined, operator)).json()) as {
+      reservedMinor: number;
+      alerts: { id: string }[];
+    };
+    expect(summary.reservedMinor).toBe(100000);
+    expect(summary.alerts.some((x) => x.id.startsWith('amendment:' + a.id))).toBe(true);
+    expect(
+      (await request('/guarantees', { ...input, principalMinor: 900000 }, operator)).status,
+    ).toBe(422);
+    const approved = {
+      feeMinor: pricing.feeMinor + 10000,
+      additionalDocumentFeeMinor: 1000,
+      minimumFeeMinor: 100,
+      paidBeforeMinor: pricing.totalMinor,
+    };
+    expect((await amendmentAction(a.id, 'approve', operator, approved)).status).toBe(403);
+    expect(
+      (await amendmentAction(a.id, 'approve', manager, { ...approved, verified: false })).status,
+    ).toBe(422);
+    expect((await amendmentAction(a.id, 'approve', manager, approved)).status).toBe(200);
+    expect(
+      db.prepare('SELECT deltaMinor,status FROM guarantee_amendments WHERE id=?').get(a.id),
+    ).toEqual({ deltaMinor: 12980, status: 'payment' });
+    expect((await amendmentAction(a.id, 'settle', viewer)).status).toBe(403);
+    expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(422);
+    expect((await amendmentAction(a.id, 'settle', operator)).status).toBe(200);
+    expect((await amendmentAction(a.id, 'cancel', operator)).status).toBe(422);
+    expect((await amendmentAction(a.id, 'reverse', operator)).status).toBe(403);
+    expect((await amendmentAction(a.id, 'reverse', manager, { verified: false })).status).toBe(422);
+    expect((await amendmentAction(a.id, 'reverse', manager)).status).toBe(200);
+    expect((await amendmentAction(a.id, 'settle', operator)).status).toBe(200);
+    expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(422);
+    const version = Number(
+      db.prepare('SELECT version FROM guarantee_amendments WHERE id=?').get(a.id)?.version,
+    );
+    expect(
+      (
+        await request(
+          '/amendments/' + a.id + '/generate-document',
+          { version, kind: 'fees' },
+          operator,
+        )
+      ).status,
+    ).toBe(201);
+    mkdirSync('tmp/templates/amendments', { recursive: true });
+    for (const doc of db
+      .prepare(
+        "SELECT f.contentBase64,f.templateKind FROM document_files f JOIN documents d ON d.id=f.documentId WHERE d.entityType='amendment' AND d.entityId=?",
+      )
+      .all(a.id)) {
+      writeFileSync(
+        'tmp/templates/amendments/' + doc.templateKind + '.docx',
+        Buffer.from(String(doc.contentBase64), 'base64'),
+      );
+    }
+    await amendmentFinalDocuments(a.id, operator);
+    expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(200);
+    expect(
+      db.prepare('SELECT activeMinor,reservedMinor FROM facility_balances WHERE id=?').get('f'),
+    ).toEqual({ activeMinor: 200000, reservedMinor: 0 });
+    const applied = db
+      .prepare('SELECT beforeJson,status FROM guarantee_amendments WHERE id=?')
+      .get(a.id)!;
+    expect(JSON.parse(String(applied.beforeJson)).pricing).toEqual(pricing);
+    expect(db.prepare('SELECT COUNT(*) n FROM guarantees WHERE requestId=?').get(id)?.n).toBe(1);
+    expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(422);
+    expect(() =>
+      db.prepare('UPDATE guarantee_amendments SET paidBeforeMinor=0 WHERE id=?').run(a.id),
+    ).toThrow('IMMUTABLE_AUDIT');
+  });
+  it('computes and records a refund from manager-approved amounts without releasing capacity before final amendment', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver'),
+      manager = await login('manager');
+    const id = await issuedFixture(operator, approver),
+      p = JSON.parse(
+        String(db.prepare('SELECT pricing FROM requests WHERE id=?').get(id)?.pricing),
+      ),
+      a = await startAmendment(id, operator, 50000);
+    await amendmentApprovalDocuments(a.id, operator);
+    expect((await amendmentAction(a.id, 'submit', operator)).status).toBe(200);
+    expect(
+      (
+        await amendmentAction(a.id, 'approve', manager, {
+          feeMinor: p.feeMinor - 100,
+          additionalDocumentFeeMinor: 0,
+          minimumFeeMinor: 100,
+          paidBeforeMinor: p.totalMinor,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      db.prepare('SELECT deltaMinor,status FROM guarantee_amendments WHERE id=?').get(a.id),
+    ).toEqual({ deltaMinor: -118, status: 'payment' });
+    expect(
+      db.prepare('SELECT activeMinor FROM facility_balances WHERE id=?').get('f')?.activeMinor,
+    ).toBe(100000);
+    expect((await amendmentAction(a.id, 'settle', operator, { verified: false })).status).toBe(422);
+    expect((await amendmentAction(a.id, 'settle', operator)).status).toBe(200);
+    await amendmentFinalDocuments(a.id, operator);
+    expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(200);
+    expect(
+      db.prepare('SELECT activeMinor FROM facility_balances WHERE id=?').get('f')?.activeMinor,
+    ).toBe(50000);
+  });
+  it('reactivates an expired guarantee through a documented extension without creating a second issuance', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver'),
+      manager = await login('manager');
+    const id = await issuedFixture(operator, approver);
+    db.prepare("UPDATE requests SET status='expired',version=version+1 WHERE id=?").run(id);
+    const p = JSON.parse(
+      String(db.prepare('SELECT pricing FROM requests WHERE id=?').get(id)?.pricing),
+    );
+    const a = await startAmendment(id, operator);
+    await amendmentApprovalDocuments(a.id, operator);
+    expect((await amendmentAction(a.id, 'submit', operator)).status).toBe(200);
+    expect(
+      (
+        await amendmentAction(a.id, 'approve', manager, {
+          feeMinor: p.feeMinor,
+          minimumFeeMinor: 100,
+          additionalDocumentFeeMinor: 0,
+          paidBeforeMinor: p.totalMinor,
+        })
+      ).status,
+    ).toBe(200);
+    await amendmentFinalDocuments(a.id, operator);
+    expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(200);
+    expect(db.prepare('SELECT status FROM requests WHERE id=?').get(id)?.status).toBe('active');
+    expect(db.prepare('SELECT COUNT(*) n FROM guarantees WHERE requestId=?').get(id)?.n).toBe(1);
+  });
+  it('allows documented early return before expiry only after manager confirms cancellation evidence', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver'),
+      manager = await login('manager');
+    const id = await issuedFixture(operator, approver),
+      p = JSON.parse(
+        String(db.prepare('SELECT pricing FROM requests WHERE id=?').get(id)?.pricing),
+      ),
+      a = await startAmendment(id, operator, 100000, 'earlyReturn');
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/actions',
+          { action: 'return', version: 4, reason: 'Ordinary return', reference: 'R' },
+          manager,
+        )
+      ).status,
+    ).toBe(422);
+    await amendmentApprovalDocuments(a.id, operator, 'earlyReturn');
+    expect((await amendmentAction(a.id, 'submit', operator)).status).toBe(200);
+    const finance = {
+      feeMinor: p.feeMinor,
+      additionalDocumentFeeMinor: 0,
+      paidBeforeMinor: p.totalMinor,
+    };
+    expect((await amendmentAction(a.id, 'approve', manager, finance)).status).toBe(422);
+    expect(
+      (await amendmentAction(a.id, 'approve', manager, { ...finance, liabilityEnded: true }))
+        .status,
+    ).toBe(200);
+    expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(200);
+    expect(db.prepare('SELECT status,releasedAt FROM requests WHERE id=?').get(id)?.status).toBe(
+      'returned',
+    );
+    expect(
+      db.prepare('SELECT activeMinor FROM facility_balances WHERE id=?').get('f')?.activeMinor,
+    ).toBe(0);
+    expect(db.prepare('SELECT COUNT(*) n FROM release_authorizations').get()?.n).toBe(0);
+  });
+  it('rejects stale source versions and replacement signed documents and frees reservation on cancellation', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver'),
+      manager = await login('manager');
+    const id = await issuedFixture(operator, approver),
+      p = JSON.parse(
+        String(db.prepare('SELECT pricing FROM requests WHERE id=?').get(id)?.pricing),
+      ),
+      a = await startAmendment(id, operator);
+    await amendmentApprovalDocuments(a.id, operator);
+    expect((await amendmentAction(a.id, 'submit', operator)).status).toBe(200);
+    expect(
+      (
+        await amendmentAction(a.id, 'approve', manager, {
+          feeMinor: p.feeMinor,
+          additionalDocumentFeeMinor: 0,
+          minimumFeeMinor: 100,
+          paidBeforeMinor: p.totalMinor,
+        })
+      ).status,
+    ).toBe(200);
+    await amendmentFinalDocuments(a.id, operator);
+    await amendmentDocument(a.id, 'אישור נוסח שינוי חתום', operator, 2);
+    expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(422);
+    db.prepare('UPDATE requests SET version=version+1 WHERE id=?').run(id);
+    expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(409);
+    expect((await amendmentAction(a.id, 'cancel', operator)).status).toBe(200);
+    expect(
+      db.prepare('SELECT reservedMinor FROM facility_balances WHERE id=?').get('f')?.reservedMinor,
+    ).toBe(0);
+  });
   it('generates private Word files from saved pricing, records immutable snapshots and rejects missing or stale document data', async () => {
     const admin = await login('admin'),
       viewer = await login('viewer');
@@ -1358,10 +1695,42 @@ describe('Authenticated application integration', () => {
       principalMinor: 200000,
       reason: 'increased contract amount',
     };
-    expect((await request(`/guarantees/${id}/actions`, change, manager)).status).toBe(200);
+    const amendment = await startAmendment(id, operator);
+    const unchangedVersion = db.prepare('SELECT version FROM requests WHERE id=?').get(id)?.version;
+    await revalue(env.DB, id, 'system-index', 'Unchanged scheduled index check');
+    expect(db.prepare('SELECT version FROM requests WHERE id=?').get(id)?.version).toBe(
+      unchangedVersion,
+    );
+    await amendmentApprovalDocuments(amendment.id, operator);
+    expect((await amendmentAction(amendment.id, 'submit', operator)).status).toBe(200);
+    const originalTerms = JSON.parse(String(originalPricing));
+    expect(
+      (
+        await amendmentAction(amendment.id, 'approve', manager, {
+          feeMinor: originalTerms.feeMinor,
+          additionalDocumentFeeMinor: 0,
+          minimumFeeMinor: 100,
+          paidBeforeMinor: originalTerms.totalMinor,
+        })
+      ).status,
+    ).toBe(200);
+    await amendmentFinalDocuments(amendment.id, operator);
+    expect((await amendmentAction(amendment.id, 'apply', operator)).status).toBe(200);
     expect(
       db.prepare('SELECT principalMinor,indexedMinor,pricing FROM requests WHERE id=?').get(id),
-    ).toEqual({ principalMinor: 200000, indexedMinor: 220000, pricing: originalPricing });
+    ).toMatchObject({ principalMinor: 200000, indexedMinor: 220000 });
+    expect(
+      JSON.parse(String(db.prepare('SELECT pricing FROM requests WHERE id=?').get(id)?.pricing))
+        .feeMinor,
+    ).toBe(originalTerms.feeMinor);
+    expect(
+      JSON.parse(
+        String(
+          db.prepare('SELECT beforeJson FROM guarantee_amendments WHERE id=?').get(amendment.id)
+            ?.beforeJson,
+        ),
+      ).pricing,
+    ).toEqual(originalTerms);
     expect(
       db.prepare('SELECT activeMinor FROM facility_balances WHERE id=?').get('f')?.activeMinor,
     ).toBe(200000);

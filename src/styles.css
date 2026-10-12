@@ -1646,6 +1646,26 @@ details {
 .document-workflow {
   margin-bottom: 24px;
 }
+.amendment-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 18px 0;
+}
+.amendment-list .active {
+  border-color: #75b5c6;
+  background: #eaf7fa;
+}
+.amendment-actions {
+  margin: 18px 0;
+}
+.amendment-wording {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.amendment-comparison {
+  margin-top: 14px;
+}
 .document-workflow fieldset {
   border: 0;
   padding: 0;

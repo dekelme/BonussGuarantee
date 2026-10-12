@@ -3,6 +3,7 @@ import { dayCount, today } from '../shared/domain';
 import { guaranteeSelect, mapGuarantee, getFacilities } from './db';
 import { releaseEligibleOn } from '../shared/release';
 import { issuanceAlerts } from './issuance';
+import { amendmentStatuses, type AmendmentStatus } from '../shared/amendments';
 
 export function summarize(
   guarantees: Guarantee[],
@@ -179,7 +180,7 @@ export async function portfolio(db: D1Database) {
     db.prepare('SELECT id FROM alert_resolutions').all<{ id: string }>(),
   ]);
   const result = summarize(rows.results.map(mapGuarantee), facilities);
-  const [collateral, approvals, syncs, valuations, issuance] = await Promise.all([
+  const [collateral, approvals, syncs, valuations, issuance, amendments] = await Promise.all([
     db
       .prepare(
         "SELECT c.id,c.facilityId,c.description,c.expiresOn FROM facility_collateral c WHERE c.active=1 AND c.expiresOn<=date('now','+30 days')",
@@ -199,7 +200,33 @@ export async function portfolio(db: D1Database) {
       .prepare('SELECT * FROM valuation_failures WHERE resolvedAt IS NULL')
       .all<{ requestId: string; message: string; occurredAt: string }>(),
     issuanceAlerts(db, result.asOf),
+    db
+      .prepare(
+        "SELECT a.id,a.requestId,a.version,a.kind,a.status,COALESCE(v.reservedMinor,0) reservedMinor FROM guarantee_amendments a LEFT JOIN amendment_reservations v ON v.id=a.id WHERE a.status IN ('draft','approval','payment','ready')",
+      )
+      .all<{
+        id: string;
+        requestId: string;
+        version: number;
+        kind: string;
+        status: AmendmentStatus;
+        reservedMinor: number;
+      }>(),
   ]);
+  result.reservedMinor += amendments.results.reduce((sum, a) => sum + a.reservedMinor, 0);
+  for (const a of amendments.results)
+    result.alerts.push({
+      id: `amendment:${a.id}:${a.version}`,
+      entityId: a.requestId,
+      title:
+        (a.kind === 'amend' ? 'בקשת שינוי ערבות' : 'החזרה מוקדמת') +
+        ' · ' +
+        amendmentStatuses[a.status],
+      detail: 'להמשך טיפול: לשונית שינויים והחזרה מוקדמת בכרטיס הערבות',
+      severity: 'info',
+      dueOn: result.asOf,
+      owner: a.status === 'approval' ? 'מנהל עסקי' : 'תפעול ערבויות',
+    });
   const returned = await db
     .prepare(
       `SELECT r.id,r.version,u.name owner,e.reason FROM requests r JOIN users u ON u.id=r.createdBy JOIN events e ON e.entityId=r.id AND e.action='החזרה ליוצר הבקשה לתיקון' WHERE r.status='draft' AND e.rowid=(SELECT MAX(newer.rowid) FROM events newer WHERE newer.entityId=r.id AND newer.action='החזרה ליוצר הבקשה לתיקון')`,

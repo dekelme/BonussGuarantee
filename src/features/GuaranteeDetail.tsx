@@ -2,6 +2,7 @@ import { useQueryState } from '../lib/query-state';
 import { DocumentsPanel } from './DocumentsPanel';
 import { DocumentWorkflowPanel } from './DocumentWorkflowPanel';
 import { IssuancePanel } from './IssuancePanel';
+import { AmendmentsPanel } from './AmendmentsPanel';
 import { HistoryPanel } from './HistoryPanel';
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ExternalLink, FileText, CheckCircle2 } from 'lucide-react';
@@ -49,6 +50,7 @@ export function GuaranteeDetail({
     'indexation',
     'agent',
     'issuance',
+    'changes',
     'documents',
     'history',
   ]);
@@ -65,7 +67,8 @@ export function GuaranteeDetail({
         (a) =>
           (!['approve', 'reject', 'sendBack'].includes(a) ||
             canReviewRecord(bootstrap.user, g.createdBy)) &&
-          (a !== 'reviewCommittee' || !!facility?.committeeRequired),
+          (a !== 'reviewCommittee' || !!facility?.committeeRequired) &&
+          a !== 'amend',
       )
     : [];
   const next = actions.find((a) => ['submit', 'approve', 'payment', 'issue'].includes(a));
@@ -83,13 +86,6 @@ export function GuaranteeDetail({
         reason: form.get('reason'),
         reference: form.get('reference') ?? '',
         ...(action === 'external' ? { externalNumber: form.get('externalNumber') } : {}),
-        ...(action === 'amend'
-          ? {
-              principalMinor: Math.round(Number(form.get('amount')) * 100),
-              endsOn: form.get('endsOn'),
-              releaseOn: form.get('releaseOn'),
-            }
-          : {}),
       });
       setAction(undefined);
       onChanged();
@@ -148,6 +144,7 @@ export function GuaranteeDetail({
                 ['agent', 'סוכן ועמלות'],
                 ['issuance', 'נוסח והנפקה'],
                 ['documents', `מסמכים (${data!.documents.length})`],
+                ['changes', 'שינויים והחזרה'],
                 ['history', 'היסטוריית פעולות'],
               ].map(([k, label]) => (
                 <button className={tab === k ? 'active' : ''} key={k} onClick={() => setTab(k)}>
@@ -286,6 +283,14 @@ export function GuaranteeDetail({
               {tab === 'history' && (
                 <HistoryPanel entityType="guarantee" entityId={id} revision={revision} />
               )}
+              {tab === 'changes' && (
+                <AmendmentsPanel
+                  guarantee={g}
+                  user={bootstrap.user}
+                  revision={revision}
+                  onSaved={onChanged}
+                />
+              )}
               {action && (
                 <form onSubmit={saveAction} className="action-form">
                   <h3>{actionLabels[action]}</h3>
@@ -301,7 +306,7 @@ export function GuaranteeDetail({
                       <textarea name="reason" required minLength={3} rows={2} />
                     </Field>
                     {(['return', 'claim', 'settleClaim', 'reviewCommittee'].includes(action) ||
-                      (restrictions && ['approve', 'amend'].includes(action))) && (
+                      (restrictions && action === 'approve')) && (
                       <Field label="מספר אסמכתה *">
                         <input name="reference" required />
                       </Field>
@@ -310,26 +315,6 @@ export function GuaranteeDetail({
                       <Field label="מספר ערבות אצל הפרונטר">
                         <input name="externalNumber" required defaultValue={g.externalNumber} />
                       </Field>
-                    )}
-                    {action === 'amend' && (
-                      <>
-                        <Field label="סכום הקרן בש״ח">
-                          <input
-                            name="amount"
-                            type="number"
-                            min="0.01"
-                            step="0.01"
-                            defaultValue={g.principalMinor / 100}
-                            required
-                          />
-                        </Field>
-                        <Field label="סיום תוקף">
-                          <input name="endsOn" type="date" defaultValue={g.endsOn} required />
-                        </Field>
-                        <Field label="שחרור צפוי">
-                          <input name="releaseOn" type="date" defaultValue={g.releaseOn} required />
-                        </Field>
-                      </>
                     )}
                   </div>
                   <div className="button-group">

@@ -72,7 +72,7 @@ export async function getFacility(db: D1Database, id: string) {
 
 export async function getDocuments(
   db: D1Database,
-  entityType: 'facility' | 'guarantee',
+  entityType: 'facility' | 'guarantee' | 'amendment',
   id: string,
 ) {
   return (
@@ -114,7 +114,8 @@ export function versionedStatements(
     | 'users'
     | 'system_settings'
     | 'agents'
-    | 'agent_referrals',
+    | 'agent_referrals'
+    | 'guarantee_amendments',
   id: string,
   version: number,
   statements: D1PreparedStatement[],

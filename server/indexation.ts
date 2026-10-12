@@ -171,6 +171,25 @@ export async function revalue(
   const valuation = await calculateValuation(db, id, g.principalMinor, components);
   const { parts, snapshot, indexedMinor } = valuation;
   if (!parts.length) return;
+  // Scheduled checks with identical official inputs must not create duplicate
+  // calculations or invalidate a pending amendment every day.
+  if (!components && version === undefined && indexedMinor === g.indexedMinor) {
+    const previous = await db
+      .prepare(
+        'SELECT componentsJson FROM index_calculations WHERE requestId=? ORDER BY rowid DESC LIMIT 1',
+      )
+      .bind(id)
+      .first<{ componentsJson: string }>();
+    if (previous?.componentsJson === JSON.stringify(snapshot)) {
+      await db
+        .prepare(
+          "UPDATE valuation_failures SET resolvedAt=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE requestId=? AND resolvedAt IS NULL",
+        )
+        .bind(id)
+        .run();
+      return { indexedMinor };
+    }
+  }
   await db.batch(
     versionedStatements(db, 'requests', id, version ?? g.version, [
       ...(components

@@ -1,0 +1,90 @@
+import { z } from 'zod';
+import { dayCount, price, type Guarantee, type Pricing, type DocumentLink } from './domain';
+
+export const amendmentStatuses = {
+  draft: 'טיוטה',
+  approval: 'באישור',
+  payment: 'ממתין להתחשבנות',
+  ready: 'מוכן להשלמה',
+  applied: 'הושלם',
+  rejected: 'נדחה',
+  cancelled: 'בוטל',
+} as const;
+export type AmendmentStatus = keyof typeof amendmentStatuses;
+export const amendmentSchema = z
+  .object({
+    kind: z.enum(['amend', 'earlyReturn']),
+    principalMinor: z.number().int().positive().max(1_000_000_000_000),
+    endsOn: z.iso.date(),
+    releaseOn: z.iso.date(),
+    wording: z.string().trim().max(24000),
+    reason: z.string().trim().min(3).max(2000),
+  })
+  .refine((x) => x.releaseOn >= x.endsOn, { message: 'שחרור צפוי חייב להיות לאחר סיום התוקף' });
+export type AmendmentInput = z.infer<typeof amendmentSchema>;
+export interface Amendment {
+  id: string;
+  requestId: string;
+  kind: 'amend' | 'earlyReturn';
+  status: AmendmentStatus;
+  version: number;
+  baseVersion: number;
+  before: Guarantee;
+  proposed: AmendmentInput;
+  suggestedPricing: Pricing;
+  approvedPricing: Pricing | null;
+  paidBeforeMinor: number | null;
+  deltaMinor: number | null;
+  createdBy: string;
+  creatorName: string;
+  approvedBy: string | null;
+  requestDocumentId: string | null;
+  draftDocumentId: string | null;
+  draftSourceId: string | null;
+  approvalReason: string | null;
+  approvalReference: string | null;
+  settlementReference: string | null;
+  createdAt: string;
+  updatedAt: string;
+  documents: DocumentLink[];
+  underwritingJson: string | null;
+}
+/** A comparison of full-contract terms, not an agreed partial-period/refund policy. */
+export function amendmentComparison(g: Guarantee, x: AmendmentInput): Pricing {
+  if (x.kind === 'earlyReturn') return { ...g.pricing };
+  return price(x.principalMinor, g.startsOn, x.endsOn, {
+    annualRateBps: g.pricing.annualRateBps,
+    pricingBasis: g.pricing.basis,
+    minFeeMinor: g.pricing.minFeeMinor ?? (g.pricing.minimumApplied ? g.pricing.feeMinor : 0),
+    documentFeeMinor: g.pricing.documentFeeMinor,
+    vatBps: g.pricing.vatBps,
+  });
+}
+export function approvedAmendmentPricing(
+  g: Guarantee,
+  x: AmendmentInput,
+  feeMinor: number,
+  additionalDocumentFeeMinor: number,
+): Pricing {
+  const p = amendmentComparison(g, x),
+    documentFeeMinor = g.pricing.documentFeeMinor + additionalDocumentFeeMinor;
+  const vatMinor = Math.round(((feeMinor + documentFeeMinor) * g.pricing.vatBps) / 10000);
+  return {
+    ...p,
+    principalMinor: x.principalMinor,
+    days: dayCount(g.startsOn, x.endsOn),
+    feeMinor,
+    documentFeeMinor,
+    vatMinor,
+    totalMinor: feeMinor + documentFeeMinor + vatMinor,
+  };
+}
+export const amendmentDocumentKinds = [
+  'טופס בקשת שינוי חתום',
+  'טיוטת שינוי',
+  'אישור נוסח שינוי חתום',
+  'נספח עמלות שינוי',
+  'נספח עמלות שינוי חתום',
+  'שינוי סופי',
+  'מסמך ביטול ממוטב / מנפיק',
+] as const;
