@@ -226,7 +226,8 @@ export function FacilityDetail({
                         <dl className="details-grid">
                           {[
                             ['שיעור שנתי', `${f.annualRateBps / 100}%`],
-                            ['עמלת מינימום', money(f.minFeeMinor)],
+                            ['עמלת מינימום לערבות', money(f.minFeeMinor)],
+                            ['מינימום לעריכת מסמכים', money(f.minDocumentFeeMinor ?? 0)],
                             ['עמלת מסמכים', money(f.documentFeeMinor)],
                             ['מע״מ', `${f.vatBps / 100}%`],
                           ].map(([k, v]) => (
@@ -399,6 +400,7 @@ function FacilityEditor({
         annualRateBps: Math.round(n('annualRateBps') * 100),
         minFeeMinor: Math.round(n('minFeeMinor') * 100),
         documentFeeMinor: Math.round(n('documentFeeMinor') * 100),
+        minDocumentFeeMinor: Math.round(n('minDocumentFeeMinor') * 100),
         vatBps: Math.round(n('vatBps') * 100),
         allowedTypes: form.getAll('allowedTypes'),
         underwritingNotes: s('underwritingNotes'),
@@ -460,7 +462,8 @@ function FacilityEditor({
             ['maxMinor', 'מקסימום לערבות ₪', f.maxMinor / 100],
             ['maxDays', 'תקופה מקסימלית בימים', f.maxDays],
             ['annualRateBps', 'עמלה שנתית %', f.annualRateBps / 100],
-            ['minFeeMinor', 'עמלת מינימום ₪', f.minFeeMinor / 100],
+            ['minFeeMinor', 'עמלת מינימום לערבות ₪', f.minFeeMinor / 100],
+            ['minDocumentFeeMinor', 'מינימום לעריכת מסמכים ₪', (f.minDocumentFeeMinor ?? 0) / 100],
             ['documentFeeMinor', 'עמלת מסמכים ₪', f.documentFeeMinor / 100],
             ['vatBps', 'מע״מ %', f.vatBps / 100],
           ] as const

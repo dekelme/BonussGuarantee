@@ -103,6 +103,7 @@ export interface Facility {
   annualRateBps: number;
   minFeeMinor: number;
   documentFeeMinor: number;
+  minDocumentFeeMinor?: number;
   vatBps: number;
   activeMinor: number;
   reservedMinor: number;
@@ -126,6 +127,7 @@ export interface Pricing {
   minimumApplied: boolean;
   feeMinor: number;
   documentFeeMinor: number;
+  minDocumentFeeMinor?: number;
   vatBps: number;
   vatMinor: number;
   totalMinor: number;
@@ -262,6 +264,7 @@ export const requestSchema = z
         annualRateBps: z.number().int().min(0).max(10000),
         minFeeMinor: z.number().int().min(0),
         documentFeeMinor: z.number().int().min(0),
+        minDocumentFeeMinor: z.number().int().min(0).default(0),
         vatBps: z.number().int().min(0).max(10000),
       })
       .optional(),
@@ -313,6 +316,7 @@ export const facilitySchema = z
     annualRateBps: z.number().int().min(0).max(10000),
     minFeeMinor: z.number().int().min(0),
     documentFeeMinor: z.number().int().min(0),
+    minDocumentFeeMinor: z.number().int().min(0).default(0),
     vatBps: z.number().int().min(0).max(10000),
     allowedTypes: z
       .array(z.enum(Object.keys(guaranteeTypes) as [GuaranteeType, ...GuaranteeType[]]))
@@ -396,7 +400,10 @@ export function price(
   );
   const calculatedMinor = Math.round((((principalMinor * rate) / 10000) * days) / basis);
   const feeMinor = Math.max(calculatedMinor, f.minFeeMinor);
-  const documentFeeMinor = documentFeeFor(principalMinor, f.documentFeeMinor, f.documentFeeTiers);
+  const documentFeeMinor = Math.max(
+    documentFeeFor(principalMinor, f.documentFeeMinor, f.documentFeeTiers),
+    f.minDocumentFeeMinor ?? 0,
+  );
   const vatMinor = Math.round(((feeMinor + documentFeeMinor) * f.vatBps) / 10000);
   return {
     principalMinor,
@@ -411,6 +418,7 @@ export function price(
     calculatedMinor,
     minimumApplied: feeMinor > calculatedMinor,
     minFeeMinor: f.minFeeMinor,
+    minDocumentFeeMinor: f.minDocumentFeeMinor ?? 0,
     feeMinor,
     documentFeeMinor,
     vatBps: f.vatBps,

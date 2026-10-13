@@ -62,7 +62,10 @@ export function NewGuarantee({
           facilityId: initial.facilityKind === 'standalone' ? '' : initial.facilityId,
           standaloneTerms: {
             annualRateBps: initial.pricing.annualRateBps,
-            minFeeMinor: initial.pricing.minimumApplied ? initial.pricing.feeMinor : 0,
+            minFeeMinor:
+              initial.pricing.minFeeMinor ??
+              (initial.pricing.minimumApplied ? initial.pricing.feeMinor : 0),
+            minDocumentFeeMinor: initial.pricing.minDocumentFeeMinor ?? 0,
             documentFeeMinor: initial.pricing.documentFeeMinor,
             vatBps: initial.pricing.vatBps,
           },
@@ -81,6 +84,7 @@ export function NewGuarantee({
     annualRateBps: 150,
     minFeeMinor: 50000,
     documentFeeMinor: 15000,
+    minDocumentFeeMinor: 0,
     vatBps: 1800,
   };
   const f =
@@ -445,7 +449,10 @@ export function NewGuarantee({
                     }}
                   />
                 </Field>
-                <Field label="שחרור מסגרת צפוי *" hint="השחרור בפועל דורש בדיקה ותיעוד אסמכתה">
+                <Field
+                  label="שחרור מסגרת צפוי *"
+                  hint="ערבות ללא חילוט פתוח משתחררת אוטומטית אחרי סיום יום התוקף; התאריך הידני רלוונטי לטיפול בחילוט"
+                >
                   <input
                     required
                     type="date"
@@ -472,7 +479,8 @@ export function NewGuarantee({
                     {(
                       [
                         ['annualRateBps', 'עמלה שנתית %', 100],
-                        ['minFeeMinor', 'עמלת מינימום ₪', 100],
+                        ['minFeeMinor', 'מינימום לערבות ₪', 100],
+                        ['minDocumentFeeMinor', 'מינימום לעריכת מסמכים ₪', 100],
                         ['documentFeeMinor', 'עמלת מסמכים ₪', 100],
                         ['vatBps', 'מע״מ %', 100],
                       ] as const
@@ -484,7 +492,7 @@ export function NewGuarantee({
                           step="0.01"
                           disabled={!!initial}
                           required
-                          value={terms[key] / scale}
+                          value={(terms[key] ?? 0) / scale}
                           onChange={(e) =>
                             set('standaloneTerms', {
                               ...terms,

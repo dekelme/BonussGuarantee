@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { app } from '../server/index';
 import { hashPassword, tokenHash } from '../server/password';
 import { syncSeries, revalue } from '../server/indexation';
+import { releaseExpired } from '../server/release';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { today } from '../shared/domain';
 import { issuanceAlerts } from '../server/issuance';
@@ -215,6 +216,7 @@ async function amendmentAction(
       version,
       action,
       reason: 'Test amendment action',
+      minimumDocumentFeeMinor: 0,
       reference: 'TEST-REF',
       verified: true,
       ...extra,
@@ -295,6 +297,119 @@ async function amendmentFinalDocuments(id: string, operator: string) {
   await amendmentDocument(id, 'שינוי סופי', operator);
 }
 describe('Authenticated application integration', () => {
+  it('automatically releases only expired unclaimed guarantees, ignores claim days and is retry safe', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver');
+    const id = await issuedFixture(operator, approver);
+    db.prepare(
+      "UPDATE requests SET startsOn='2020-01-01',endsOn=?,releaseOn='2099-01-01',claimDays=365 WHERE id=?",
+    ).run(today(), id);
+    expect((await releaseExpired(env.DB)).released).toBe(0);
+    const tomorrow = new Date(Date.parse(today()) + 86400000).toISOString().slice(0, 10);
+    expect((await releaseExpired(env.DB, tomorrow)).released).toBe(1);
+    expect((await releaseExpired(env.DB, tomorrow)).released).toBe(0);
+    expect(
+      db.prepare('SELECT activeMinor FROM facility_balances WHERE id=?').get('f')?.activeMinor,
+    ).toBe(0);
+    expect(
+      db.prepare('SELECT actor FROM release_authorizations WHERE requestId=?').get(id)?.actor,
+    ).toBe('system-expiry');
+    expect(
+      db
+        .prepare(
+          "SELECT COUNT(*) n FROM events WHERE entityId=? AND action='שחרור אוטומטי בתום התוקף'",
+        )
+        .get(id)?.n,
+    ).toBe(1);
+  });
+  it('retains open claims during automatic expiry and rolls back release if audit recording fails', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver');
+    const id = await issuedFixture(operator, approver);
+    db.prepare(
+      "UPDATE requests SET status='claimed',startsOn='2020-01-01',endsOn='2020-01-02',releaseOn='2020-01-02' WHERE id=?",
+    ).run(id);
+    expect((await releaseExpired(env.DB)).released).toBe(0);
+    db.prepare("UPDATE requests SET status='expired' WHERE id=?").run(id);
+    db.exec(
+      "CREATE TRIGGER fail_auto_audit BEFORE INSERT ON events WHEN NEW.action='שחרור אוטומטי בתום התוקף' BEGIN SELECT RAISE(ABORT,'audit-failure'); END",
+    );
+    await expect(releaseExpired(env.DB)).rejects.toThrow('audit-failure');
+    expect(db.prepare('SELECT releasedAt FROM requests WHERE id=?').get(id)?.releasedAt).toBeNull();
+    expect(db.prepare('SELECT COUNT(*) n FROM release_authorizations').get()?.n).toBe(0);
+    db.exec('DROP TRIGGER fail_auto_audit');
+    expect((await releaseExpired(env.DB)).released).toBe(1);
+  });
+  it('does not release a guarantee when a claim arrives concurrently with the scheduled check', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver');
+    const id = await issuedFixture(operator, approver);
+    db.prepare(
+      "UPDATE requests SET startsOn='2020-01-01',endsOn='2020-01-02',releaseOn='2020-01-02' WHERE id=?",
+    ).run(id);
+    const normalBatch = env.DB.batch.bind(env.DB);
+    env.DB.batch = async (statements) => {
+      db.prepare("UPDATE requests SET status='claimed',version=version+1 WHERE id=?").run(id);
+      return normalBatch(statements);
+    };
+    expect((await releaseExpired(env.DB)).released).toBe(0);
+    expect(db.prepare('SELECT status,releasedAt FROM requests WHERE id=?').get(id)).toEqual({
+      status: 'claimed',
+      releasedAt: null,
+    });
+  });
+  it('applies both contracted minimum fees and lets business managers edit fronter terms with version protection', async () => {
+    const operator = await login('operator'),
+      manager = await login('manager');
+    db.exec(
+      "UPDATE facilities SET minFeeMinor=5000,minDocumentFeeMinor=10000,documentFeeMinor=100 WHERE id='f'",
+    );
+    const r = await request('/guarantees', input, operator);
+    expect(r.status).toBe(201);
+    const { id } = (await r.json()) as { id: string };
+    const p = JSON.parse(
+      String(db.prepare('SELECT pricing FROM requests WHERE id=?').get(id)?.pricing),
+    );
+    expect(p.feeMinor).toBe(5000);
+    expect(p.documentFeeMinor).toBe(10000);
+    expect(p.minDocumentFeeMinor).toBe(10000);
+    expect(p.totalMinor).toBe(17700);
+    const generated = await request(
+      '/guarantees/' + id + '/generate-document',
+      { kind: 'fees', version: 1, profileVersion: 0 },
+      operator,
+    );
+    expect(generated.status).toBe(201);
+    const doc = (await generated.json()) as { id: string };
+    const file = db
+      .prepare('SELECT contentBase64,snapshotJson FROM document_files WHERE documentId=?')
+      .get(doc.id)!;
+    expect(JSON.parse(String(file.snapshotJson)).fields.reconciliationNote).toContain('100 ₪');
+    mkdirSync('tmp/templates/client-policy', { recursive: true });
+    writeFileSync(
+      'tmp/templates/client-policy/minimum-fees.docx',
+      Buffer.from(String(file.contentBase64), 'base64'),
+    );
+    const created = await request(
+      '/fronters',
+      { name: 'Manager terms', limitMinor: 1000000, annualRateBps: 120, documentFeeMinor: 123 },
+      manager,
+    );
+    expect(created.status).toBe(201);
+    const f = (await created.json()) as { id: string };
+    const update = {
+      name: 'Manager terms',
+      limitMinor: 2000000,
+      annualRateBps: 110,
+      documentFeeMinor: 234,
+      active: true,
+      version: 1,
+      reason: 'Updated bank agreement',
+    };
+    expect((await request('/fronters/' + f.id, update, operator)).status).toBe(403);
+    expect((await request('/fronters/' + f.id, update, manager)).status).toBe(200);
+    expect((await request('/fronters/' + f.id, update, manager)).status).toBe(409);
+  });
   it('holds only incremental capacity and applies a verified amendment after approval, payment and final documents', async () => {
     const operator = await login('operator'),
       manager = await login('manager'),
@@ -400,6 +515,21 @@ describe('Authenticated application integration', () => {
       a = await startAmendment(id, operator, 50000);
     await amendmentApprovalDocuments(a.id, operator);
     expect((await amendmentAction(a.id, 'submit', operator)).status).toBe(200);
+    const refundTerms = {
+      feeMinor: p.feeMinor - 100,
+      additionalDocumentFeeMinor: 0,
+      minimumFeeMinor: 100,
+      paidBeforeMinor: p.totalMinor,
+      physicalReturned: true,
+      physicalReturnedOn: today(),
+      physicalReturnReference: 'PHYSICAL-RETURN',
+    };
+    expect((await amendmentAction(a.id, 'approve', manager, refundTerms)).status).toBe(422);
+    await amendmentDocument(a.id, 'מכתב ביטול מהמוטב', operator);
+    expect(
+      (await amendmentAction(a.id, 'approve', manager, { ...refundTerms, physicalReturned: false }))
+        .status,
+    ).toBe(422);
     expect(
       (
         await amendmentAction(a.id, 'approve', manager, {
@@ -407,6 +537,9 @@ describe('Authenticated application integration', () => {
           additionalDocumentFeeMinor: 0,
           minimumFeeMinor: 100,
           paidBeforeMinor: p.totalMinor,
+          physicalReturned: true,
+          physicalReturnedOn: today(),
+          physicalReturnReference: 'PHYSICAL-RETURN',
         })
       ).status,
     ).toBe(200);
@@ -419,6 +552,10 @@ describe('Authenticated application integration', () => {
     expect((await amendmentAction(a.id, 'settle', operator, { verified: false })).status).toBe(422);
     expect((await amendmentAction(a.id, 'settle', operator)).status).toBe(200);
     await amendmentFinalDocuments(a.id, operator);
+    await amendmentDocument(a.id, 'מכתב ביטול מהמוטב', operator, 2);
+    expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(422);
+    expect((await amendmentAction(a.id, 'verifyRefund', operator, refundTerms)).status).toBe(403);
+    expect((await amendmentAction(a.id, 'verifyRefund', manager, refundTerms)).status).toBe(200);
     expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(200);
     expect(
       db.prepare('SELECT activeMinor FROM facility_balances WHERE id=?').get('f')?.activeMinor,

@@ -48,6 +48,10 @@ export interface Amendment {
   updatedAt: string;
   documents: DocumentLink[];
   underwritingJson: string | null;
+  physicalReturnedOn: string | null;
+  physicalReturnReference: string | null;
+  beneficiaryCancellationDocumentId: string | null;
+  refundVerifiedBy: string | null;
 }
 /** A comparison of full-contract terms, not an agreed partial-period/refund policy. */
 export function amendmentComparison(g: Guarantee, x: AmendmentInput): Pricing {
@@ -57,6 +61,7 @@ export function amendmentComparison(g: Guarantee, x: AmendmentInput): Pricing {
     pricingBasis: g.pricing.basis,
     minFeeMinor: g.pricing.minFeeMinor ?? (g.pricing.minimumApplied ? g.pricing.feeMinor : 0),
     documentFeeMinor: g.pricing.documentFeeMinor,
+    minDocumentFeeMinor: g.pricing.minDocumentFeeMinor ?? 0,
     vatBps: g.pricing.vatBps,
   });
 }
@@ -65,15 +70,22 @@ export function approvedAmendmentPricing(
   x: AmendmentInput,
   feeMinor: number,
   additionalDocumentFeeMinor: number,
+  minimumFeeMinor = g.pricing.minFeeMinor ?? (g.pricing.minimumApplied ? g.pricing.feeMinor : 0),
+  minimumDocumentFeeMinor = g.pricing.minDocumentFeeMinor ?? 0,
 ): Pricing {
+  feeMinor = Math.max(feeMinor, minimumFeeMinor);
   const p = amendmentComparison(g, x),
-    documentFeeMinor = g.pricing.documentFeeMinor + additionalDocumentFeeMinor;
+    documentFeeMinor =
+      g.pricing.documentFeeMinor +
+      Math.max(additionalDocumentFeeMinor, x.kind === 'amend' ? minimumDocumentFeeMinor : 0);
   const vatMinor = Math.round(((feeMinor + documentFeeMinor) * g.pricing.vatBps) / 10000);
   return {
     ...p,
     principalMinor: x.principalMinor,
     days: dayCount(g.startsOn, x.endsOn),
     feeMinor,
+    minFeeMinor: minimumFeeMinor,
+    minDocumentFeeMinor: minimumDocumentFeeMinor,
     documentFeeMinor,
     vatMinor,
     totalMinor: feeMinor + documentFeeMinor + vatMinor,
@@ -87,4 +99,6 @@ export const amendmentDocumentKinds = [
   'נספח עמלות שינוי חתום',
   'שינוי סופי',
   'מסמך ביטול ממוטב / מנפיק',
+  'מכתב ביטול מהמוטב',
+  'אישור החזרת ערבות פיזית',
 ] as const;

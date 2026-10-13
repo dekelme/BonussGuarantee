@@ -36,6 +36,8 @@ developmentReports.get('/reports/credit-conversion', async (c) => {
         : creditConversion(r.exposureMinor, r.creditClass, r.insuredMinor),
   }));
   const report = {
+    calculationStatus: 'partial' as const,
+    capitalRequirementMinor: null,
     asOf: today(),
     rows,
     exposureMinor: rows.reduce((n, r) => n + r.exposureMinor, 0),
@@ -64,7 +66,7 @@ developmentReports.post('/credit-conversion/:kind/:id', async (c) => {
   const x = z
     .object({
       version: z.number().int().positive(),
-      creditClass: z.string().refine((s) => Object.hasOwn(creditClasses, s)),
+      creditClass: z.string().refine((s) => Object.hasOwn(creditClasses, s) && s !== 'tender'),
       insuredMinor: z.number().int().nonnegative().default(0),
       reason: z.string().trim().min(3).max(2000),
     })

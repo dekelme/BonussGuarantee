@@ -77,13 +77,19 @@ export function AmendmentsPanel({
         reference: f.get('reference') ?? '',
         verified: f.get('verified') === 'on',
         liabilityEnded: f.get('liabilityEnded') === 'on',
+        physicalReturned: f.get('physicalReturned') === 'on',
+        physicalReturnedOn: f.get('physicalReturnedOn') || undefined,
+        physicalReturnReference: f.get('physicalReturnReference') ?? '',
         ...(action === 'approve'
           ? {
               feeMinor: minorFromInput(String(f.get('fee'))),
               additionalDocumentFeeMinor: minorFromInput(String(f.get('documentFee'))),
               paidBeforeMinor: minorFromInput(String(f.get('paidBefore'))),
               ...(a.kind === 'amend'
-                ? { minimumFeeMinor: minorFromInput(String(f.get('minimumFee'))) }
+                ? {
+                    minimumFeeMinor: minorFromInput(String(f.get('minimumFee'))),
+                    minimumDocumentFeeMinor: minorFromInput(String(f.get('minimumDocumentFee'))),
+                  }
                 : {}),
             }
           : {}),
@@ -257,6 +263,12 @@ export function AmendmentsPanel({
             {a.settlementReference && (
               <p className="form-note">אסמכתת התחשבנות: {a.settlementReference}</p>
             )}
+            {a.physicalReturnedOn && (
+              <p className="form-note">
+                החזרה פיזית אומתה: {date(a.physicalReturnedOn)} · {a.physicalReturnReference} · מכתב
+                ביטול מהמוטב נשמר בבקשה
+              </p>
+            )}
             {editable && !terminal.includes(a.status) && (
               <div className="button-group amendment-actions">
                 {a.kind === 'amend' && ['draft', 'approval'].includes(a.status) && (
@@ -295,6 +307,11 @@ export function AmendmentsPanel({
                 {a.status === 'payment' && (
                   <button className="button primary" onClick={() => setAction('settle')}>
                     {(a.deltaMinor ?? 0) < 0 ? 'תיעוד החזר שבוצע' : 'תיעוד גבייה שבוצעה'}
+                  </button>
+                )}
+                {['payment', 'ready'].includes(a.status) && (a.deltaMinor ?? 0) < 0 && manager && (
+                  <button className="button secondary" onClick={() => setAction('verifyRefund')}>
+                    אימות / עדכון זכאות להחזר
                   </button>
                 )}
                 {a.status === 'ready' && (
@@ -340,6 +357,19 @@ export function AmendmentsPanel({
                         <MoneyInput name="documentFee" required defaultValue={0} />
                       </Field>
                       {a.kind === 'amend' && (
+                        <Field label="מינימום לעריכת מסמכים לפי ההסכם">
+                          <MoneyInput
+                            name="minimumDocumentFee"
+                            required
+                            defaultValue={
+                              a.before.pricing.minDocumentFeeMinor === undefined
+                                ? undefined
+                                : a.before.pricing.minDocumentFeeMinor / 100
+                            }
+                          />
+                        </Field>
+                      )}
+                      {a.kind === 'amend' && (
                         <Field label="עמלת מינימום מאושרת לפי ההסכם">
                           <MoneyInput
                             name="minimumFee"
@@ -375,6 +405,9 @@ export function AmendmentsPanel({
                     )}
                   </>
                 )}
+                {['approve', 'verifyRefund'].includes(action) && (
+                  <RefundEvidenceFields amendment={a} required={action === 'verifyRefund'} />
+                )}
                 {action === 'apply' && (
                   <p className="form-note">
                     נדרש{' '}
@@ -390,7 +423,7 @@ export function AmendmentsPanel({
                     מתעדת השבה שכבר בוצעה, ושומרת את ההתחשבנות והאסמכתאות הקודמות ביומן הביקורת.
                   </p>
                 )}
-                {['approve', 'settle', 'reverse', 'apply'].includes(action) && (
+                {['approve', 'settle', 'reverse', 'verifyRefund', 'apply'].includes(action) && (
                   <>
                     <Field label="אסמכתה">
                       <input name="reference" required maxLength={300} />
@@ -436,5 +469,45 @@ export function AmendmentsPanel({
         )
       )}
     </section>
+  );
+}
+
+function RefundEvidenceFields({
+  amendment: a,
+  required,
+}: {
+  amendment: Amendment;
+  required: boolean;
+}) {
+  return (
+    <>
+      <p className="form-note">
+        זכאות להחזר מחייבת את שני התנאים: החזרת הערבות הפיזית וקבלת מכתב ביטול מהמוטב. יש לצרף מכתב
+        מסוג ״מכתב ביטול מהמוטב״. בשינוי ללא החזר אין צורך למלא שדות אלה.
+      </p>
+      <label className="check-line">
+        <input type="checkbox" name="physicalReturned" required={required} />
+        אימתתי שהערבות הפיזית הוחזרה ומכתב הביטול הוא מהמוטב
+      </label>
+      <div className="form-grid">
+        <Field label="מועד החזרת הערבות הפיזית">
+          <input
+            name="physicalReturnedOn"
+            type="date"
+            max={today()}
+            required={required}
+            defaultValue={a.physicalReturnedOn ?? ''}
+          />
+        </Field>
+        <Field label="אסמכתת החזרה פיזית">
+          <input
+            name="physicalReturnReference"
+            maxLength={300}
+            required={required}
+            defaultValue={a.physicalReturnReference ?? ''}
+          />
+        </Field>
+      </div>
+    </>
   );
 }

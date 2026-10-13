@@ -195,7 +195,12 @@ export function GuaranteeDetail({
                       ['סיום תוקף', date(g.endsOn)],
                       ['שחרור צפוי', date(g.releaseOn)],
                       ['ימי חילוט', String(g.claimDays)],
-                      ['שחרור ידני אפשרי החל מ־', date(releaseEligibleOn(g))],
+                      [
+                        g.status === 'claimed'
+                          ? 'שחרור חילוט אפשרי החל מ־'
+                          : 'שחרור אוטומטי החל מ־',
+                        date(releaseEligibleOn(g)),
+                      ],
                       ['חשיפה משוערכת', money(g.indexedMinor)],
                       ['מספר חוזה', g.contractNumber || '—'],
                       ['מספר פרונטר', g.externalNumber || '—'],
@@ -222,7 +227,7 @@ export function GuaranteeDetail({
                   {g.notes && <p className="form-note">{g.notes}</p>}
                   {g.status === 'expired' && !g.releasedAt && (
                     <p className="form-note">
-                      הערבות פקעה, אך המסגרת עדיין תפוסה. נדרשת פעולת החזרה ושחרור עם אסמכתה.
+                      ערבות ללא חילוט פתוח משתחררת אוטומטית בבדיקת השחרור הקרובה.
                     </p>
                   )}
                   {g.status === 'claimed' && (

@@ -56,6 +56,19 @@ const request: RequestInput = {
   fronterId: null,
 };
 describe('Business rules', () => {
+  it('enforces document minimum above both fixed and tiered fees', () => {
+    const p = price(100000, '2026-01-01', '2026-01-02', {
+      ...facility,
+      minFeeMinor: 5000,
+      documentFeeMinor: 100,
+      minDocumentFeeMinor: 10000,
+      documentFeeTiers: [{ upToMinor: null, rateBps: 20 }],
+    });
+    expect(p.feeMinor).toBe(5000);
+    expect(p.documentFeeMinor).toBe(10000);
+    expect(p.minDocumentFeeMinor).toBe(10000);
+    expect(p.totalMinor).toBe(17700);
+  });
   it('exposes external-number updates to operators without granting sensitive actions', () => {
     expect(availableActions('active', 'operator')).toEqual(['external']);
     expect(availableActions('active', 'viewer')).toEqual([]);

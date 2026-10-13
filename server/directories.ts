@@ -56,8 +56,8 @@ for (const kind of ['companies', 'beneficiaries'] as const) {
   });
 }
 directories.post('/fronters', async (c) => {
-  if (!can(c.get('user').role, 'admin'))
-    throw new HTTPException(403, { message: 'ניהול פרונטרים דורש מנהל מערכת' });
+  if (!can(c.get('user').role, 'sensitive'))
+    throw new HTTPException(403, { message: 'ניהול פרונטרים דורש מנהל עסקי או מנהל מערכת' });
   const input = z
       .object({ name: z.string().trim().min(2).max(200), ...fronterTerms })
       .parse(await c.req.json()),
@@ -79,7 +79,7 @@ directories.post('/fronters', async (c) => {
 });
 
 directories.post('/fronters/:id', async (c) => {
-  requirePermission(c.get('user'), 'admin');
+  requirePermission(c.get('user'), 'sensitive');
   const x = z
     .object({
       name: z.string().trim().min(2).max(200),

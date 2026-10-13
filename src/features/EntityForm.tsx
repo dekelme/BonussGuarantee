@@ -60,6 +60,7 @@ export function EntityForm({
         annualRateBps: Math.round(num('rate') * 100),
         minFeeMinor: Math.round(num('minFee') * 100),
         documentFeeMinor: Math.round(num('docFee') * 100),
+        minDocumentFeeMinor: Math.round(num('minDocFee') * 100),
         vatBps: Math.round(num('vat') * 100),
         allowedTypes: f.getAll('types'),
         committeeRequired: f.has('committeeRequired') ? 1 : 0,
@@ -192,8 +193,11 @@ export function EntityForm({
                     defaultValue={1.5}
                   />
                 </Field>
-                <Field label="עמלת מינימום בש״ח">
+                <Field label="עמלת מינימום לערבות בש״ח">
                   <MoneyInput name="minFee" required min="0" defaultValue={500} />
+                </Field>
+                <Field label="עמלת מינימום לעריכת מסמכים בש״ח">
+                  <MoneyInput name="minDocFee" required min="0" defaultValue={0} />
                 </Field>
                 <Field label="עמלת מסמכים בש״ח">
                   <MoneyInput name="docFee" required min="0" defaultValue={150} />

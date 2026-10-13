@@ -67,9 +67,10 @@ export function CreditConversionReport({ user, revision }: { user: User; revisio
         )}
       </div>
       <p className="form-note">
-        המקדמים הוזנו לפי טבלת טיוטת 26.7.2026 המצורפת להערות. נדרש אימות תחולה מול המסמך הרשמי לפני
-        שימוש לדיווח רגולטורי. סכום החשיפה לאחר המרה אינו חישוב דרישת הון מלאה. כיסוי ביטוחי מוכר
-        שהוזן במפורש מחושב ב־10%; אין הסקה אוטומטית מביטוח המסגרת.
+        שיעורי ההמרה נבדקו מול עמוד 9 שסופק. זהו חישוב המרה חלקי; חישוב דרישת ההון המלא ממתין לנוסחה
+        ולפרמטרים ממחלקת הכספים. סיווגי מכרז ישנים דורשים סיווג מחדש, משום שהעמוד מפריד עסקאות
+        עתידיות מערבויות ביצוע. כיסוי ביטוחי מוכר שהוזן במפורש מחושב ב־10%; אין הסקה אוטומטית מביטוח
+        המסגרת.
       </p>
       <ErrorBox message={error || report.error} />
       {report.loading ? (
@@ -111,7 +112,8 @@ export function CreditConversionReport({ user, revision }: { user: User; revisio
                       <td>{row.companyName}</td>
                       <td>{creditClasses[row.creditClass as CreditClass]?.name ?? 'לא סווג'}</td>
                       <td>
-                        {creditClasses[row.creditClass as CreditClass]
+                        {creditClasses[row.creditClass as CreditClass] &&
+                        row.creditClass !== 'tender'
                           ? `${creditClasses[row.creditClass as CreditClass].bps / 100}%`
                           : '—'}
                       </td>
@@ -153,13 +155,19 @@ export function CreditConversionReport({ user, revision }: { user: User; revisio
             error={error}
           >
             <Field label="סיווג *">
-              <select name="creditClass" defaultValue={editing.creditClass} required>
+              <select
+                name="creditClass"
+                defaultValue={editing.creditClass === 'tender' ? '' : editing.creditClass}
+                required
+              >
                 <option value="">בחירה</option>
-                {Object.entries(creditClasses).map(([key, c]) => (
-                  <option key={key} value={key}>
-                    {c.name} · {c.bps / 100}%
-                  </option>
-                ))}
+                {Object.entries(creditClasses)
+                  .filter(([key]) => key !== 'tender')
+                  .map(([key, c]) => (
+                    <option key={key} value={key}>
+                      {c.name} · {c.bps / 100}%
+                    </option>
+                  ))}
               </select>
             </Field>
             {editing.kind === 'guarantee' && (

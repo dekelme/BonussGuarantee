@@ -87,20 +87,20 @@ export async function exportCreditConversion(data: CreditReport) {
       kind: r.kind === 'facility' ? 'יתרת מסגרת לא מנוצלת' : 'ערבות',
       classification: creditClasses[r.creditClass as CreditClass]?.name ?? 'לא סווג',
       rate:
-        creditClasses[r.creditClass as CreditClass]?.bps !== undefined
+        r.creditClass !== 'tender' && creditClasses[r.creditClass as CreditClass]?.bps !== undefined
           ? creditClasses[r.creditClass as CreditClass].bps / 100
           : null,
       exposure: r.exposureMinor / 100,
       insured: r.insuredMinor / 100,
       converted: r.convertedMinor === null ? null : r.convertedMinor / 100,
       status: r.convertedMinor === null ? 'דורש סיווג / תיקון' : 'סווג',
-      source: 'טבלת טיוטת 26.7.2026 המצורפת להערות; התחולה טרם אומתה',
+      source: 'עמוד 9 שסופק; המרה בלבד, דרישת הון מלאה ממתינה לפרמטרים ממחלקת הכספים',
     });
   sheet.addRow({
     name: 'סך חשיפה מסווגת',
     converted: data.convertedMinor / 100,
     exposure: (data.exposureMinor - data.unclassifiedMinor) / 100,
-    status: data.unclassifiedCount ? 'דוח חלקי' : '',
+    status: 'המרה חלקית בלבד',
   });
   sheet.addRow({
     name: 'חשיפה שלא חושבה',

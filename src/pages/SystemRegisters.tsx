@@ -73,7 +73,7 @@ export function Fronters({
               <td>{money(f.documentFeeMinor ?? 0)}</td>
               <td>{f.active === 0 ? 'לא פעיל' : 'פעיל'}</td>
               <td>
-                {can(bootstrap.user.role, 'admin') && (
+                {can(bootstrap.user.role, 'sensitive') && (
                   <button
                     className="button secondary"
                     onClick={() => {
@@ -89,7 +89,7 @@ export function Fronters({
           ))}
         </tbody>
       </table>
-      {can(bootstrap.user.role, 'admin') && (
+      {can(bootstrap.user.role, 'sensitive') && (
         <form className="form-grid" onSubmit={submit}>
           <label>
             שם פרונטר חדש

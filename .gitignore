@@ -9,3 +9,5 @@ docs/source-extracts/
 *.log
 tmp/
 server/templates/*.docx
+
+.codex-remote-attachments/

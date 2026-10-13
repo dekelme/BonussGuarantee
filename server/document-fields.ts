@@ -57,6 +57,11 @@ export async function documentFields(
     fee: amount(g.pricing.feeMinor),
     documentFee: amount(g.pricing.documentFeeMinor),
     feeTotal: amount(g.pricing.feeMinor + g.pricing.documentFeeMinor),
+    reconciliationNote: g.pricing.minDocumentFeeMinor
+      ? 'מינימום לעריכת מסמכים לפי ההסכם: ' +
+        amount(g.pricing.minDocumentFeeMinor) +
+        ' ₪ לפני מע״מ.'
+      : '',
     minFee:
       g.pricing.minFeeMinor !== undefined
         ? amount(g.pricing.minFeeMinor)

@@ -36,7 +36,7 @@ facilities.post('/', async (c) => {
   const id = crypto.randomUUID();
   await c.env.DB.batch([
     c.env.DB.prepare(
-      'INSERT INTO facilities(id,name,companyId,limitMinor,expiresOn,minMinor,maxMinor,maxDays,allowedTypes,annualRateBps,minFeeMinor,documentFeeMinor,vatBps,committeeRequired,startsOn,status,startApprovedBy,startApprovalReason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO facilities(id,name,companyId,limitMinor,expiresOn,minMinor,maxMinor,maxDays,allowedTypes,annualRateBps,minFeeMinor,documentFeeMinor,minDocumentFeeMinor,vatBps,committeeRequired,startsOn,status,startApprovedBy,startApprovalReason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     ).bind(
       id,
       x.name,
@@ -50,6 +50,7 @@ facilities.post('/', async (c) => {
       x.annualRateBps,
       x.minFeeMinor,
       x.documentFeeMinor,
+      x.minDocumentFeeMinor,
       x.vatBps,
       x.committeeRequired,
       startsOn,
@@ -150,7 +151,7 @@ facilities.post('/:id', async (c) => {
   await c.env.DB.batch(
     versionedStatements(c.env.DB, 'facilities', id, x.version, [
       c.env.DB.prepare(
-        `UPDATE facilities SET name=?,companyId=?,limitMinor=?,expiresOn=?,minMinor=?,maxMinor=?,maxDays=?,allowedTypes=?,annualRateBps=?,minFeeMinor=?,documentFeeMinor=?,vatBps=?,status=?,insuredMinor=?,underwritingNotes=?,committeeRequired=?,startsOn=?,startApprovedBy=?,startApprovalReason=?,version=version+1 WHERE id=?`,
+        `UPDATE facilities SET name=?,companyId=?,limitMinor=?,expiresOn=?,minMinor=?,maxMinor=?,maxDays=?,allowedTypes=?,annualRateBps=?,minFeeMinor=?,documentFeeMinor=?,minDocumentFeeMinor=?,vatBps=?,status=?,insuredMinor=?,underwritingNotes=?,committeeRequired=?,startsOn=?,startApprovedBy=?,startApprovalReason=?,version=version+1 WHERE id=?`,
       ).bind(
         x.name,
         x.companyId,
@@ -163,6 +164,7 @@ facilities.post('/:id', async (c) => {
         x.annualRateBps,
         x.minFeeMinor,
         x.documentFeeMinor,
+        x.minDocumentFeeMinor,
         x.vatBps,
         x.status,
         x.insuredMinor,

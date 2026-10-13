@@ -73,7 +73,7 @@ export function summarize(
         id: `release:${g.id}:${eligibleOn}`,
         entityId: g.id,
         title: `${id} · שחרור קפסיטי צפוי`,
-        detail: `${g.companyName} · נדרש לאמת שחרור בפועל`,
+        detail: `${g.companyName} · שחרור אוטומטי ללא חילוט; חילוט פתוח דורש אישור מנהל`,
         severity: eligibleOn < asOf ? 'danger' : 'warning',
         dueOn: eligibleOn,
         owner: 'מנהל עסקי',

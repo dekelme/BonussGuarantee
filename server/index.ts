@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { releaseExpired } from './release';
 import { HTTPException } from 'hono/http-exception';
 import { bodyLimit } from 'hono/body-limit';
 import { ZodError } from 'zod';
@@ -112,6 +113,11 @@ app.get('/api/audit', async (c) => {
 });
 app.notFound((c) => c.json({ error: 'הנתיב אינו קיים' }, 404));
 app.onError((err, c) => {
+  if (err.message.includes('REFUND_EVIDENCE_REQUIRED'))
+    return c.json(
+      { error: 'להחזר נדרשים החזרת ערבות פיזית ומכתב ביטול מהמוטב, מאומתים בידי מנהל' },
+      422,
+    );
   if (err.message.includes('AMENDMENT_DOCUMENTS_REQUIRED'))
     return c.json(
       {
@@ -163,6 +169,11 @@ export { app };
 export default {
   fetch: app.fetch,
   scheduled: async (_event: ScheduledController, env: Env) => {
-    await syncAll(env.DB);
+    const release = await releaseExpired(env.DB);
+    if (release.released)
+      console.info(
+        JSON.stringify({ event: 'automatic_expiry_release', released: release.released }),
+      );
+    if (_event.cron === '0 17 * * *') await syncAll(env.DB);
   },
 };

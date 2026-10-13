@@ -132,7 +132,7 @@ accounts.get('/users', async (c) =>
   c.json(
     (
       await c.env.DB.prepare(
-        `SELECT id,email,name,role,active,lastSeenAt,mustChangePassword,failedAttempts,lockedAt,version FROM users WHERE deletedAt IS NULL ORDER BY name`,
+        `SELECT id,email,name,role,active,lastSeenAt,mustChangePassword,failedAttempts,lockedAt,version FROM users WHERE deletedAt IS NULL AND id NOT IN ('system-index','system-expiry') ORDER BY name`,
       ).all()
     ).results,
   ),
@@ -251,7 +251,7 @@ accounts.post('/users/:id/delete', async (c) => {
   const id = c.req.param('id');
   if (id === c.get('user').id)
     throw new HTTPException(422, { message: 'לא ניתן למחוק את החשבון המחובר' });
-  if (id === 'system-index')
+  if (['system-index', 'system-expiry'].includes(id))
     throw new HTTPException(422, { message: 'לא ניתן למחוק את חשבון סנכרון המדדים' });
   const before = await c.env.DB.prepare('SELECT * FROM users WHERE id=? AND deletedAt IS NULL')
     .bind(id)

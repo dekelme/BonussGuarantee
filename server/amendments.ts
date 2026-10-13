@@ -170,13 +170,26 @@ amendments.post('/guarantees/:id/amendments', async (c) => {
 const money = z.number().int().min(0).max(1_000_000_000_000);
 const actionSchema = z.object({
   version: z.number().int().positive(),
-  action: z.enum(['submit', 'approve', 'reject', 'cancel', 'settle', 'reverse', 'apply']),
+  action: z.enum([
+    'submit',
+    'approve',
+    'reject',
+    'cancel',
+    'settle',
+    'reverse',
+    'verifyRefund',
+    'apply',
+  ]),
   reason: z.string().trim().min(3).max(2000),
   reference: z.string().trim().max(300).default(''),
   feeMinor: money.optional(),
   additionalDocumentFeeMinor: money.optional(),
   paidBeforeMinor: money.optional(),
   minimumFeeMinor: money.optional(),
+  minimumDocumentFeeMinor: money.optional(),
+  physicalReturned: z.boolean().default(false),
+  physicalReturnedOn: z.iso.date().optional(),
+  physicalReturnReference: z.string().trim().max(300).default(''),
   verified: z.boolean().default(false),
   liabilityEnded: z.boolean().default(false),
 });
@@ -243,6 +256,8 @@ amendments.post('/amendments/:id/actions', async (c) => {
       );
       if (a.kind === 'amend' && x.minimumFeeMinor === undefined)
         deny('יש לאשר את עמלת המינימום לפי ההסכם, גם אם היא אפס', 422);
+      if (a.kind === 'amend' && x.minimumDocumentFeeMinor === undefined)
+        deny('יש לאשר מינימום לעריכת מסמכים לפי ההסכם, גם אם הוא אפס', 422);
       const draftSourceId =
         a.kind === 'amend' ? await requiredDocument(db, a.id, 'טיוטת שינוי') : null;
       const pricing = approvedAmendmentPricing(
@@ -250,9 +265,11 @@ amendments.post('/amendments/:id/actions', async (c) => {
         a.proposed,
         x.feeMinor,
         x.additionalDocumentFeeMinor,
+        x.minimumFeeMinor,
+        x.minimumDocumentFeeMinor,
       );
-      if (x.minimumFeeMinor !== undefined) pricing.minFeeMinor = x.minimumFeeMinor;
       const deltaMinor = pricing.totalMinor - x.paidBeforeMinor;
+      if (deltaMinor < 0) Object.assign(changes, await refundEvidence(db, a, x, u.id));
       Object.assign(changes, {
         status: deltaMinor === 0 ? 'ready' : 'payment',
         approvedBy: u.id,
@@ -269,6 +286,15 @@ amendments.post('/amendments/:id/actions', async (c) => {
           : null,
       });
     }
+  } else if (x.action === 'verifyRefund') {
+    requirePermission(u, 'sensitive');
+    if (
+      !canReviewRecord(u, a.createdBy) ||
+      !['payment', 'ready'].includes(a.status) ||
+      !(a.deltaMinor! < 0)
+    )
+      deny('אימות זכאות להחזר דורש מנהל ובקשה עם יתרה להחזר', 422);
+    Object.assign(changes, await refundEvidence(db, a, x, u.id));
   } else if (x.action === 'settle') {
     requirePermission(u, 'write');
     if (a.status !== 'payment' || !x.reference || !x.verified)
@@ -380,6 +406,27 @@ amendments.post('/amendments/:id/actions', async (c) => {
   await db.batch(guarded);
   return c.json({ ok: true });
 });
+async function refundEvidence(
+  db: D1Database,
+  a: Amendment,
+  x: z.infer<typeof actionSchema>,
+  actor: string,
+) {
+  if (
+    !x.physicalReturned ||
+    !x.physicalReturnedOn ||
+    x.physicalReturnedOn > today() ||
+    !x.physicalReturnReference ||
+    !x.verified
+  )
+    deny('להחזר נדרשים אימות החזרת הערבות הפיזית, תאריך החזרה ואסמכתה, ומכתב ביטול מהמוטב', 422);
+  return {
+    physicalReturnedOn: x.physicalReturnedOn,
+    physicalReturnReference: x.physicalReturnReference,
+    refundVerifiedBy: actor,
+    beneficiaryCancellationDocumentId: await requiredDocument(db, a.id, 'מכתב ביטול מהמוטב'),
+  };
+}
 amendments.post('/amendments/:id/generate-document', async (c) => {
   const db = c.env.DB,
     u = c.get('user');
@@ -417,6 +464,7 @@ amendments.post('/amendments/:id/generate-document', async (c) => {
       deny('חסר מספר הסכם במקור; יש לצרף נספח מאושר חיצוני במקום להמציא מספר הסכם', 422);
     fields.feeTotal += ' (חיוב מצטבר)';
     fields.reconciliationNote =
+      (fields.reconciliationNote ? fields.reconciliationNote + ' ' : '') +
       'התחשבנות לשינוי בלבד: ' +
       ((a.deltaMinor ?? 0) < 0 ? 'להחזר' : 'יתרה לגבייה') +
       ' כולל מע״מ: ' +

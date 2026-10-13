@@ -48,6 +48,8 @@ describe('Development comments: financial and calendar rules', () => {
     expect(creditConversion(100000, 'demand_guarantee')).toBe(125000);
     expect(creditConversion(100000, 'performance', 20000)).toBe(42000);
     expect(creditConversion(100000, '')).toBeNull();
+    expect(creditConversion(100000, 'future_transactions')).toBe(20000);
+    expect(creditConversion(100000, 'tender')).toBeNull();
     expect(() => creditConversion(100000, 'credit', 100001)).toThrow();
   });
 });

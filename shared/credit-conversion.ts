@@ -1,8 +1,13 @@
-/** Classification table supplied with the development notes; applicability awaits legal sign-off. */
+/** Rates from the supplied page 9. Finance parameters for the full capital formula remain outstanding. */
 export const creditClasses = {
   commitment_short: { name: 'התחייבות אשראי הניתנת לביטול ללא תנאי / עד שנה', bps: 2000 },
   commitment_long: { name: 'התחייבות אשראי מעל שנה', bps: 5000 },
-  tender: { name: 'עסקאות עתידיות / ערבות מכרז', bps: 2000 },
+  future_transactions: { name: 'עסקאות עתידיות', bps: 2000 },
+  tender: {
+    name: 'סיווג קודם: עסקאות עתידיות / מכרז — נדרש סיווג מחדש',
+    bps: 2000,
+    requiresReview: true,
+  },
   formal: { name: 'ערבות פורמלית: בית משפט, היתר בנייה או רישום', bps: 2000 },
   performance: { name: 'ערבות ביצוע / התחייבות לפירעון צ׳ק', bps: 5000 },
   foreign_security: { name: 'ערבות להזמנת ניירות ערך מהסוג המוצע לציבור בישראל', bps: 5000 },
@@ -17,7 +22,7 @@ export function creditConversion(exposureMinor: number, classification: string, 
   const category = Object.hasOwn(creditClasses, classification)
     ? creditClasses[classification as CreditClass]
     : undefined;
-  if (!category) return null;
+  if (!category || ('requiresReview' in category && category.requiresReview)) return null;
   if (
     !Number.isSafeInteger(exposureMinor) ||
     !Number.isSafeInteger(insuredMinor) ||
@@ -39,6 +44,8 @@ export interface CreditRow {
   version: number;
 }
 export interface CreditReport {
+  calculationStatus?: 'partial';
+  capitalRequirementMinor?: null;
   asOf: string;
   rows: CreditRow[];
   exposureMinor: number;

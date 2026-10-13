@@ -69,7 +69,10 @@ guarantees.post('/guarantees', async (c) => {
   requirePermission(user, 'write');
   const input = requestSchema.parse(await c.req.json());
   if (!input.industrySector) deny('יש לבחור ענף משק עיקרי', 422);
-  if (input.creditClass && !Object.hasOwn(creditClasses, input.creditClass))
+  if (
+    input.creditClass &&
+    (!Object.hasOwn(creditClasses, input.creditClass) || input.creditClass === 'tender')
+  )
     deny('סיווג המרה לאשראי אינו תקין', 422);
   if (input.startsOn < today()) deny('תחילת תוקף ערבות חדשה אינה יכולה להיות בעבר', 422);
   if (
@@ -155,7 +158,7 @@ guarantees.post('/guarantees', async (c) => {
   const standaloneStatements = standalone
     ? [
         c.env.DB.prepare(
-          'INSERT INTO facilities(id,name,companyId,limitMinor,expiresOn,minMinor,maxMinor,maxDays,allowedTypes,annualRateBps,minFeeMinor,documentFeeMinor,vatBps,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          'INSERT INTO facilities(id,name,companyId,limitMinor,expiresOn,minMinor,maxMinor,maxDays,allowedTypes,annualRateBps,minFeeMinor,documentFeeMinor,minDocumentFeeMinor,vatBps,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         ).bind(
           f.id,
           f.name,
@@ -169,6 +172,7 @@ guarantees.post('/guarantees', async (c) => {
           f.annualRateBps,
           f.minFeeMinor,
           f.documentFeeMinor,
+          f.minDocumentFeeMinor ?? 0,
           f.vatBps,
           'standalone',
         ),
@@ -384,7 +388,7 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
   const businessDate = today();
   if (isReleaseAction(input.action) && businessDate < releaseEligibleOn(g))
     deny(
-      `ניתן לשחרר מסגרת רק מתאריך ${releaseEligibleOn(g)}, לאחר תום ימי החילוט ובכפוף לתאריך השחרור הצפוי`,
+      `ניתן לשחרר מסגרת רק מתאריך ${releaseEligibleOn(g)}, לפי מדיניות השחרור; דרישת חילוט פתוחה מחייבת טיפול מנהל`,
       422,
     );
   if (input.action === 'expire' && g.endsOn >= today())
