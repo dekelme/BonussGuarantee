@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import type { Bootstrap } from '../../shared/domain';
-import { guaranteeTypes, today } from '../../shared/domain';
+import type { Bootstrap, Company } from '../../shared/domain';
+import { companySchema, guaranteeTypes, today } from '../../shared/domain';
 import { MoneyInput } from '../components/MoneyInput';
 import { CompanySelection } from '../components/CompanySelection';
 import { api } from '../lib/api';
@@ -11,12 +11,16 @@ export function EntityForm({
   bootstrap,
   onClose,
   onSaved,
+  onDirectoryChanged,
 }: {
   kind: EntityKind;
   bootstrap: Bootstrap;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (id?: string, company?: Company) => void | Promise<void>;
+  onDirectoryChanged?: () => void;
 }) {
+  const [companies, setCompanies] = useState(bootstrap.companies);
+  const [addingCompany, setAddingCompany] = useState(false);
   const [primaryId, setPrimaryId] = useState('');
   const [startsOn, setStartsOn] = useState(today());
   const [busy, setBusy] = useState(false);
@@ -66,8 +70,13 @@ export function EntityForm({
         committeeRequired: f.has('committeeRequired') ? 1 : 0,
       };
     try {
-      await api(`/${kind}`, data);
-      onSaved();
+      const result = await api<{ id: string }>(`/${kind}`, data);
+      await onSaved(
+        result.id,
+        kind === 'companies'
+          ? { id: result.id, ...companySchema.parse(data), active: 1, version: 1 }
+          : undefined,
+      );
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -75,174 +84,198 @@ export function EntityForm({
     }
   }
   return (
-    <Modal title={labels[kind]} onClose={onClose} wide={kind === 'facilities'}>
-      <form onSubmit={submit}>
-        <div className="modal-body">
-          <ErrorBox message={error} />
-          <div className="form-grid">
-            <Field label={kind === 'companies' ? 'שם משפטי *' : 'שם *'}>
-              <input name="name" required maxLength={200} />
-            </Field>
-            {kind === 'companies' && (
-              <>
-                <Field label="ח.פ. *">
-                  <input name="registration" required pattern="[0-9]{9}" maxLength={9} />
-                </Field>
-                <Field label="קבוצה *">
-                  <input name="groupName" required />
-                </Field>
-                <Field label="ענף *">
-                  <input name="industry" required />
-                </Field>
-                <Field label="חברת אם">
-                  <select name="parentId">
-                    <option value="">ללא</option>
-                    {bootstrap.companies.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              </>
-            )}
-            {kind === 'beneficiaries' && (
-              <>
-                <Field label="סוג מוטב">
-                  <select name="kind">
-                    <option value="government">ממשלתי</option>
-                    <option value="private">פרטי</option>
-                    <option value="other">אחר</option>
-                  </select>
-                </Field>
-                <Field label="מספר מזהה">
-                  <input name="registration" />
-                </Field>
-                <Field label="כתובת">
-                  <input name="address" />
-                </Field>
-              </>
-            )}
-            {kind === 'facilities' && (
-              <>
-                <Field label="חברה ראשית *">
-                  <select
-                    name="companyId"
-                    value={primaryId}
-                    onChange={(e) => setPrimaryId(e.target.value)}
-                    required
-                  >
-                    <option value="">בחירה</option>
-                    {bootstrap.companies.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="סכום מסגרת בש״ח *">
-                  <MoneyInput name="limit" required min="1" />
-                </Field>
-                <Field label="תחילת המסגרת *">
-                  <input
-                    type="date"
-                    value={startsOn}
-                    onChange={(e) => setStartsOn(e.target.value)}
-                    required
-                  />
-                </Field>
-                {startsOn < today() && (
-                  <Field
-                    label="נימוק לתחילת מסגרת בדיעבד *"
-                    hint="למפעיל ולמאשר המסגרת תישמר כטיוטה עד אישור מנהל עסקי או מנהל מערכת."
-                  >
-                    <input name="startApprovalReason" minLength={3} required />
+    <>
+      <Modal title={labels[kind]} onClose={onClose} wide={kind === 'facilities'}>
+        <form onSubmit={submit}>
+          <div className="modal-body">
+            <ErrorBox message={error} />
+            <div className="form-grid">
+              <Field label={kind === 'companies' ? 'שם משפטי *' : 'שם *'}>
+                <input name="name" required maxLength={200} />
+              </Field>
+              {kind === 'companies' && (
+                <>
+                  <Field label="ח.פ. *">
+                    <input name="registration" required pattern="[0-9]{9}" maxLength={9} />
                   </Field>
-                )}
-                <Field label="תוקף המסגרת *">
-                  <input name="expiresOn" required type="date" min={today()} />
-                </Field>
-                <label className="check-option">
-                  <input name="committeeRequired" type="checkbox" />
-                  נדרש אישור ועדה לפני שריון והנפקה
-                </label>
-                <Field label="סכום מינימלי לערבות בש״ח">
-                  <MoneyInput name="min" required min="1" defaultValue={10000} />
-                </Field>
-                <Field label="סכום מקסימלי לערבות בש״ח">
-                  <MoneyInput name="max" required min="1" />
-                </Field>
-                <Field label="תקופה מקסימלית בימים">
-                  <input
-                    name="maxDays"
-                    required
-                    type="number"
-                    min="1"
-                    max="3650"
-                    defaultValue={1095}
-                  />
-                </Field>
-                <Field label="שיעור עמלה שנתי (%)">
-                  <input
-                    name="rate"
-                    required
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.01"
-                    defaultValue={1.5}
-                  />
-                </Field>
-                <Field label="עמלת מינימום לערבות בש״ח">
-                  <MoneyInput name="minFee" required min="0" defaultValue={500} />
-                </Field>
-                <Field label="עמלת מינימום לעריכת מסמכים בש״ח">
-                  <MoneyInput name="minDocFee" required min="0" defaultValue={0} />
-                </Field>
-                <Field label="עמלת מסמכים בש״ח">
-                  <MoneyInput name="docFee" required min="0" defaultValue={150} />
-                </Field>
-                <Field label="מע״מ (%)" hint="פרמטר תמחור ארגוני; יש לאשר לפני שימוש">
-                  <input
-                    name="vat"
-                    required
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.01"
-                    defaultValue={18}
-                  />
-                </Field>
-                <div className="full-width">
-                  <Field label="חברות מורשות *">
-                    <CompanySelection companies={bootstrap.companies} primaryId={primaryId} />
+                  <Field label="קבוצה *">
+                    <input name="groupName" required />
                   </Field>
-                </div>
-                <div className="full-width">
-                  <Field label="סוגי ערבויות מותרים *">
-                    <div className="checkbox-grid">
-                      {Object.entries(guaranteeTypes).map(([k, v]) => (
-                        <label key={k}>
-                          <input name="types" type="checkbox" value={k} defaultChecked />
-                          {v}
-                        </label>
+                  <Field label="ענף *">
+                    <input name="industry" required />
+                  </Field>
+                  <Field label="חברת אם">
+                    <select name="parentId">
+                      <option value="">ללא</option>
+                      {companies.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
                       ))}
-                    </div>
+                    </select>
                   </Field>
-                </div>
-              </>
-            )}
+                </>
+              )}
+              {kind === 'beneficiaries' && (
+                <>
+                  <Field label="סוג מוטב">
+                    <select name="kind">
+                      <option value="government">ממשלתי</option>
+                      <option value="private">פרטי</option>
+                      <option value="other">אחר</option>
+                    </select>
+                  </Field>
+                  <Field label="מספר מזהה">
+                    <input name="registration" />
+                  </Field>
+                  <Field label="כתובת">
+                    <input name="address" />
+                  </Field>
+                </>
+              )}
+              {kind === 'facilities' && (
+                <>
+                  <div className="full-width">
+                    <button
+                      type="button"
+                      className="button secondary"
+                      onClick={() => setAddingCompany(true)}
+                    >
+                      הקמת חברה נוספת
+                    </button>
+                  </div>
+                  <Field label="חברה ראשית *">
+                    <select
+                      name="companyId"
+                      value={primaryId}
+                      onChange={(e) => setPrimaryId(e.target.value)}
+                      required
+                    >
+                      <option value="">בחירה</option>
+                      {companies.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="סכום מסגרת בש״ח *">
+                    <MoneyInput name="limit" required min="1" />
+                  </Field>
+                  <Field label="תחילת המסגרת *">
+                    <input
+                      type="date"
+                      value={startsOn}
+                      onChange={(e) => setStartsOn(e.target.value)}
+                      required
+                    />
+                  </Field>
+                  {startsOn < today() && (
+                    <Field
+                      label="נימוק לתחילת מסגרת בדיעבד *"
+                      hint="למפעיל ולמאשר המסגרת תישמר כטיוטה עד אישור מנהל עסקי או מנהל מערכת."
+                    >
+                      <input name="startApprovalReason" minLength={3} required />
+                    </Field>
+                  )}
+                  <Field label="תוקף המסגרת *">
+                    <input name="expiresOn" required type="date" min={today()} />
+                  </Field>
+                  <label className="check-option">
+                    <input name="committeeRequired" type="checkbox" />
+                    נדרש אישור ועדה לפני שריון והנפקה
+                  </label>
+                  <Field label="סכום מינימלי לערבות בש״ח">
+                    <MoneyInput name="min" required min="1" defaultValue={10000} />
+                  </Field>
+                  <Field label="סכום מקסימלי לערבות בש״ח">
+                    <MoneyInput name="max" required min="1" />
+                  </Field>
+                  <Field label="תקופה מקסימלית בימים">
+                    <input
+                      name="maxDays"
+                      required
+                      type="number"
+                      min="1"
+                      max="3650"
+                      defaultValue={1095}
+                    />
+                  </Field>
+                  <Field label="שיעור עמלה שנתי (%)">
+                    <input
+                      name="rate"
+                      required
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      defaultValue={1.5}
+                    />
+                  </Field>
+                  <Field label="עמלת מינימום לערבות בש״ח">
+                    <MoneyInput name="minFee" required min="0" defaultValue={500} />
+                  </Field>
+                  <Field label="עמלת מינימום לעריכת מסמכים בש״ח">
+                    <MoneyInput name="minDocFee" required min="0" defaultValue={0} />
+                  </Field>
+                  <Field label="עמלת מסמכים בש״ח">
+                    <MoneyInput name="docFee" required min="0" defaultValue={150} />
+                  </Field>
+                  <Field label="מע״מ (%)" hint="פרמטר תמחור ארגוני; יש לאשר לפני שימוש">
+                    <input
+                      name="vat"
+                      required
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      defaultValue={18}
+                    />
+                  </Field>
+                  <div className="full-width">
+                    <Field label="חברות מורשות *">
+                      <CompanySelection companies={companies} primaryId={primaryId} />
+                    </Field>
+                  </div>
+                  <div className="full-width">
+                    <Field label="סוגי ערבויות מותרים *">
+                      <div className="checkbox-grid">
+                        {Object.entries(guaranteeTypes).map(([k, v]) => (
+                          <label key={k}>
+                            <input name="types" type="checkbox" value={k} defaultChecked />
+                            {v}
+                          </label>
+                        ))}
+                      </div>
+                    </Field>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
-        </div>
-        <footer className="modal-footer">
-          <button type="button" className="button secondary" onClick={onClose}>
-            ביטול
-          </button>
-          <button className="button primary" disabled={busy}>
-            {busy ? 'שומר…' : 'שמירה'}
-          </button>
-        </footer>
-      </form>
-    </Modal>
+          <footer className="modal-footer">
+            <button type="button" className="button secondary" onClick={onClose}>
+              ביטול
+            </button>
+            <button className="button primary" disabled={busy}>
+              {busy ? 'שומר…' : 'שמירה'}
+            </button>
+          </footer>
+        </form>
+      </Modal>
+      {addingCompany && (
+        <EntityForm
+          kind="companies"
+          bootstrap={{ ...bootstrap, companies }}
+          onClose={() => setAddingCompany(false)}
+          onSaved={(id, company) => {
+            if (company) setCompanies((previous) => [...previous, company]);
+            if (!primaryId && id) setPrimaryId(id);
+            setAddingCompany(false);
+            onDirectoryChanged?.();
+          }}
+        />
+      )}
+    </>
   );
 }

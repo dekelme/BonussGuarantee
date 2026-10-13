@@ -17,6 +17,8 @@ export const publicUser = (u: Account) => ({
   name: u.name,
   email: u.email,
   role: u.role,
+  canUnderwrite: u.canUnderwrite ?? 0,
+  canReviewLegal: u.canReviewLegal ?? 0,
 });
 export const cookieToken = (request: Request) =>
   request.headers

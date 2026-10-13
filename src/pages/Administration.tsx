@@ -260,6 +260,8 @@ function UserForm({
   const [name, setName] = useState(u?.name ?? ''),
     [email, setEmail] = useState(u?.email ?? ''),
     [role, setRole] = useState<User['role']>(u?.role ?? 'viewer'),
+    [canUnderwrite, setUnderwrite] = useState(!!u?.canUnderwrite),
+    [canReviewLegal, setLegal] = useState(!!u?.canReviewLegal),
     [active, setActive] = useState(u?.active !== 0),
     [password, setPassword] = useState(''),
     [reason, setReason] = useState(''),
@@ -277,13 +279,15 @@ function UserForm({
           ? {
               name,
               role,
+              canUnderwrite,
+              canReviewLegal,
               active,
               version: u.version,
               reason,
               unlock,
               ...(password ? { newPassword: password } : {}),
             }
-          : { name, email, role, password, reason },
+          : { name, email, role, password, reason, canUnderwrite, canReviewLegal },
       );
       onSaved();
     } catch (e) {
@@ -333,6 +337,30 @@ function UserForm({
               maxLength={128}
             />
           </label>
+          <div className="full-width">
+            {role === 'approver' ? (
+              <>
+                <label className="check-option">
+                  <input
+                    type="checkbox"
+                    checked={canUnderwrite}
+                    onChange={(e) => setUnderwrite(e.target.checked)}
+                  />
+                  אישור חיתומי
+                </label>
+                <label className="check-option">
+                  <input
+                    type="checkbox"
+                    checked={canReviewLegal}
+                    onChange={(e) => setLegal(e.target.checked)}
+                  />
+                  אישור משפטי
+                </label>
+              </>
+            ) : ['manager', 'admin'].includes(role) ? (
+              <small>מנהל מורשה לשני סוגי הבדיקות.</small>
+            ) : null}
+          </div>
           {u && (
             <>
               <label>

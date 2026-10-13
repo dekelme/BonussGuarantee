@@ -1,3 +1,4 @@
+import { getReviewState, getReviewReadiness } from './reviews';
 import { Hono } from 'hono';
 import {
   actionLabels,
@@ -58,10 +59,16 @@ guarantees.get('/guarantees/counts', async (c) => {
 guarantees.get('/guarantees/:id', async (c) => {
   const g = await getGuarantee(c.env.DB, c.req.param('id'));
   if (!g) deny('הערבות לא נמצאה', 404);
+  const [reviews, events, documents] = await Promise.all([
+    getReviewState(c.env.DB, g.id),
+    getEvents(c.env.DB, g.id),
+    getDocuments(c.env.DB, 'guarantee', g.id),
+  ]);
   return c.json({
     guarantee: g,
-    events: await getEvents(c.env.DB, c.req.param('id')),
-    documents: await getDocuments(c.env.DB, 'guarantee', c.req.param('id')),
+    reviews,
+    events,
+    documents,
   });
 });
 guarantees.post('/guarantees', async (c) => {
@@ -378,6 +385,11 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
     !canReviewRecord(user, g.createdBy)
   )
     deny('אישור הבקשה נדרש ממשתמש אחר מיוצר הבקשה', 403);
+  if (
+    ['approve', 'payment', 'issue'].includes(input.action) &&
+    !(await getReviewReadiness(c.env.DB, id))?.ready
+  )
+    deny('יש להשלים את כל הבדיקות שנבחרו, לתנאים ולנוסח הנוכחיים, לפני מעבר לתשלום', 422);
   if (input.action === 'issue') {
     const readiness = await getIssuanceReadiness(c.env.DB, id);
     if (!readiness?.wordingApproved || !readiness.evidenceId)

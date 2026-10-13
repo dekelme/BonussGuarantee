@@ -1,3 +1,8 @@
+import {
+  facilityStatuses,
+  facilityStatusFilterSchema,
+  effectiveFacilityStatus,
+} from '../../shared/facility-status';
 import { useState } from 'react';
 import { can, type Facility, type User } from '../../shared/domain';
 import {
@@ -21,14 +26,11 @@ export function FacilityRegister({
   onOpen?: (id: string) => void;
 }) {
   const [search, setSearch] = useQueryState('facilities.search', '');
-  const [status, setStatus] = useQueryState('facilities.status', '', [
+  const [status, setStatus] = useQueryState(
+    'facilities.status',
     '',
-    'draft',
-    'active',
-    'renewal',
-    'expired',
-    'cancelled',
-  ]);
+    facilityStatusFilterSchema.options,
+  );
   const [risk, setRisk] = useQueryState('facilities.risk', '', ['', 'normal', 'warning', 'danger']);
   const [sort, setSort] = useQueryState('facilities.sort', 'name', [
     'name',
@@ -87,14 +89,7 @@ export function FacilityRegister({
           value={status}
           onChange={(e) => change(setStatus, e.target.value)}
         >
-          {Object.entries({
-            '': 'כל המצבים',
-            draft: 'טיוטה',
-            active: 'פעילה',
-            renewal: 'בחידוש',
-            expired: 'פקעה',
-            cancelled: 'בוטלה',
-          }).map(([v, l]) => (
+          {Object.entries({ '': 'כל המצבים', ...facilityStatuses }).map(([v, l]) => (
             <option key={v} value={v}>
               {l}
             </option>
@@ -181,6 +176,7 @@ export function FacilityRegister({
                 <tr>
                   {[
                     'מסגרת / חברה וקבוצה',
+                    'מצב',
                     'מאושר',
                     'פעיל',
                     'בתהליך',
@@ -213,6 +209,7 @@ export function FacilityRegister({
                         </>
                       )}
                     </td>
+                    <td>{facilityStatuses[effectiveFacilityStatus(f)]}</td>
                     <td>{money(f.limitMinor)}</td>
                     <td>{money(f.activeMinor)}</td>
                     <td>{money(f.reservedMinor)}</td>

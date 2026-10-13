@@ -132,7 +132,7 @@ accounts.get('/users', async (c) =>
   c.json(
     (
       await c.env.DB.prepare(
-        `SELECT id,email,name,role,active,lastSeenAt,mustChangePassword,failedAttempts,lockedAt,version FROM users WHERE deletedAt IS NULL AND id NOT IN ('system-index','system-expiry') ORDER BY name`,
+        `SELECT id,email,name,role,canUnderwrite,canReviewLegal,active,lastSeenAt,mustChangePassword,failedAttempts,lockedAt,version FROM users WHERE deletedAt IS NULL AND id NOT IN ('system-index','system-expiry') ORDER BY name`,
       ).all()
     ).results,
   ),
@@ -159,17 +159,34 @@ accounts.post('/users', async (c) => {
       name: z.string().trim().min(2).max(100),
       email: z.string().email().max(254),
       role,
+      canUnderwrite: z.boolean().default(false),
+      canReviewLegal: z.boolean().default(false),
       password,
       reason: z.string().trim().min(3).max(1000),
     })
     .parse(await c.req.json());
   const id = crypto.randomUUID(),
     hash = await hashPassword(input.password);
-  const after = { name: input.name, email: input.email.toLowerCase(), role: input.role };
+  const after = {
+    name: input.name,
+    email: input.email.toLowerCase(),
+    role: input.role,
+    canUnderwrite: input.canUnderwrite,
+    canReviewLegal: input.canReviewLegal,
+  };
   await c.env.DB.batch([
     c.env.DB.prepare(
-      `INSERT INTO users(id,name,email,role,passwordHash,passwordChangedAt) VALUES(?,?,?,?,?,?)`,
-    ).bind(id, input.name, after.email, input.role, hash, new Date().toISOString()),
+      `INSERT INTO users(id,name,email,role,passwordHash,passwordChangedAt,canUnderwrite,canReviewLegal) VALUES(?,?,?,?,?,?,?,?)`,
+    ).bind(
+      id,
+      input.name,
+      after.email,
+      input.role,
+      hash,
+      new Date().toISOString(),
+      Number(input.canUnderwrite),
+      Number(input.canReviewLegal),
+    ),
     eventStatement(c.env.DB, {
       entityType: 'user',
       entityId: id,
@@ -186,6 +203,8 @@ accounts.post('/users/:id', async (c) => {
     .object({
       name: z.string().trim().min(2).max(100),
       role,
+      canUnderwrite: z.boolean().optional(),
+      canReviewLegal: z.boolean().optional(),
       active: z.boolean(),
       version: z.number().int(),
       reason: z.string().trim().min(3).max(1000),
@@ -206,12 +225,18 @@ accounts.post('/users/:id', async (c) => {
   await c.env.DB.batch(
     versionedStatements(c.env.DB, 'users', id, input.version, [
       c.env.DB.prepare(
-        `UPDATE users SET name=?,role=?,active=?,passwordHash=?,passwordChangedAt=?,mustChangePassword=?,
+        `UPDATE users SET name=?,role=?,active=?,canUnderwrite=?,canReviewLegal=?,passwordHash=?,passwordChangedAt=?,mustChangePassword=?,
       lockedAt=?,failedAttempts=?,lastSeenAt=?,version=version+1 WHERE id=? AND version=?`,
       ).bind(
         input.name,
         input.role,
         input.active ? 1 : 0,
+        input.canUnderwrite === undefined
+          ? (before.canUnderwrite ?? 0)
+          : Number(input.canUnderwrite),
+        input.canReviewLegal === undefined
+          ? (before.canReviewLegal ?? 0)
+          : Number(input.canReviewLegal),
         hash,
         input.newPassword ? new Date().toISOString() : before.passwordChangedAt,
         input.newPassword ? 1 : before.mustChangePassword,
@@ -231,6 +256,8 @@ accounts.post('/users/:id', async (c) => {
           name: input.name,
           role: input.role,
           active: input.active,
+          canUnderwrite: input.canUnderwrite ?? !!before.canUnderwrite,
+          canReviewLegal: input.canReviewLegal ?? !!before.canReviewLegal,
           passwordReset: !!input.newPassword,
           unlocked: !!input.unlock,
         },

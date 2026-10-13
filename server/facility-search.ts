@@ -1,4 +1,5 @@
 import { facilityViewSchema } from '../shared/facility-view';
+import { today } from '../shared/domain';
 
 /** SQL identifiers are fixed here; query-string values are only bound parameters. */
 export function facilitySearch(raw: Record<string, string>) {
@@ -12,8 +13,10 @@ export function facilitySearch(raw: Record<string, string>) {
     bindings.push(...Array<string>(4).fill(`%${q.search}%`));
   }
   if (q.status) {
-    conditions.push('f.status=?');
-    bindings.push(q.status);
+    conditions.push(
+      "(CASE WHEN f.status IN ('active','renewal','runoff') AND f.expiresOn<? THEN 'expired' ELSE f.status END)=?",
+    );
+    bindings.push(today(), q.status);
   }
   const ratio = '(100.0*(f.activeMinor+f.reservedMinor)/f.limitMinor)';
   if (q.risk === 'danger') {

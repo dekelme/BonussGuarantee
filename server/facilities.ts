@@ -16,10 +16,11 @@ import {
 import { pricingRuleSchema } from '../shared/pricing';
 import { summarize } from './portfolio';
 import { facilitySearch } from './facility-search';
+import { facilityStatusSchema } from '../shared/facility-status';
 export const facilities = new Hono<{ Bindings: Env; Variables: { user: User } }>();
 const updateSchema = facilitySchema.safeExtend({
   version: z.number().int().positive(),
-  status: z.enum(['draft', 'active', 'renewal', 'expired', 'cancelled']),
+  status: facilityStatusSchema,
   insuredMinor: z.number().int().min(0),
   underwritingNotes: z.string().max(4000),
   reason: z.string().min(3).max(2000),
@@ -140,6 +141,11 @@ facilities.post('/:id', async (c) => {
     id = c.req.param('id');
   const before = await getFacility(c.env.DB, id);
   if (!before) throw new HTTPException(404, { message: 'מסגרת לא נמצאה' });
+  if (x.status === 'cancelled' && before.activeMinor + before.reservedMinor > 0)
+    deny(
+      'לא ניתן לבטל מסגרת שיש בה ערבויות קיימות או שריון. לסגירה להנפקות חדשות יש לבחור Run-Off.',
+      422,
+    );
   const startsOn = x.startsOn ?? before.startsOn ?? null;
   if (
     startsOn &&

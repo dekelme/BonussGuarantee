@@ -39,6 +39,8 @@ export interface User {
   name: string;
   email: string;
   role: Role;
+  canUnderwrite?: number;
+  canReviewLegal?: number;
 }
 export interface Company {
   active?: number;
@@ -426,7 +428,12 @@ export function price(
     totalMinor: feeMinor + documentFeeMinor + vatMinor,
   };
 }
-export function validateFacility(input: RequestInput, f: Facility, ownReservation = 0) {
+export function validateFacility(
+  input: RequestInput,
+  f: Facility,
+  ownReservation = 0,
+  options: { existingGuarantee?: boolean } = {},
+) {
   return [
     {
       label: 'חברה מורשית או אושר שיוך חיצוני',
@@ -437,7 +444,7 @@ export function validateFacility(input: RequestInput, f: Facility, ownReservatio
     {
       label: 'מסגרת פעילה ובתוקף',
       pass:
-        f.status === 'active' &&
+        (f.status === 'active' || (options.existingGuarantee === true && f.status === 'runoff')) &&
         f.expiresOn >= today() &&
         (!f.startsOn || f.startsOn <= input.startsOn),
     },

@@ -56,6 +56,20 @@ const request: RequestInput = {
   fronterId: null,
 };
 describe('Business rules', () => {
+  it('allows amendments on Run-Off lines but never initial issuance, even with an existing reservation', () => {
+    const f = { ...facility, status: 'runoff' };
+    expect(validateFacility(request, f, request.principalMinor).some((c) => !c.pass)).toBe(true);
+    expect(
+      validateFacility(request, f, request.principalMinor, { existingGuarantee: true }).every(
+        (c) => c.pass,
+      ),
+    ).toBe(true);
+    expect(
+      validateFacility(request, { ...f, expiresOn: '2000-01-01' }, request.principalMinor, {
+        existingGuarantee: true,
+      }).some((c) => !c.pass),
+    ).toBe(true);
+  });
   it('enforces document minimum above both fixed and tiered fees', () => {
     const p = price(100000, '2026-01-01', '2026-01-02', {
       ...facility,

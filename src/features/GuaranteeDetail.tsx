@@ -1,3 +1,5 @@
+import { ReviewPanel } from './ReviewPanel';
+import type { ReviewState } from '../../shared/reviews';
 import { useQueryState } from '../lib/query-state';
 import { DocumentsPanel } from './DocumentsPanel';
 import { DocumentWorkflowPanel } from './DocumentWorkflowPanel';
@@ -41,6 +43,7 @@ export function GuaranteeDetail({
 }) {
   const { data, error, loading } = useApi<{
     guarantee: Guarantee;
+    reviews: ReviewState;
     events: AuditEvent[];
     documents: DocumentLink[];
   }>(`/guarantees/${encodeURIComponent(id)}`, revision);
@@ -50,6 +53,7 @@ export function GuaranteeDetail({
     'indexation',
     'agent',
     'issuance',
+    'reviews',
     'changes',
     'documents',
     'history',
@@ -143,6 +147,7 @@ export function GuaranteeDetail({
                 ['indexation', 'הצמדה'],
                 ['agent', 'סוכן ועמלות'],
                 ['issuance', 'נוסח והנפקה'],
+                ['reviews', 'אישורים חיתומיים ומשפטיים'],
                 ['documents', `מסמכים (${data!.documents.length})`],
                 ['changes', 'שינויים והחזרה'],
                 ['history', 'היסטוריית פעולות'],
@@ -154,6 +159,23 @@ export function GuaranteeDetail({
             </div>
             <div className="modal-body detail-body">
               <ErrorBox message={actionError} />
+              {tab === 'reviews' && (
+                <ReviewPanel
+                  guarantee={g}
+                  user={bootstrap.user}
+                  state={data!.reviews}
+                  onChanged={onChanged}
+                  onDocuments={() => setTab('documents')}
+                />
+              )}
+              {tab !== 'reviews' && !data!.reviews.ready && (
+                <p className="info-box">
+                  נדרשת השלמת הבדיקות לפני מעבר לתשלום.{' '}
+                  <button className="button secondary" onClick={() => setTab('reviews')}>
+                    צפייה באישורים ובהערות
+                  </button>
+                </p>
+              )}
               {tab === 'issuance' && (
                 <IssuancePanel
                   guarantee={g}
@@ -349,6 +371,7 @@ export function GuaranteeDetail({
               {next && can(role, next === 'approve' ? 'approve' : 'write') && (
                 <button
                   className="button primary"
+                  disabled={['approve', 'payment', 'issue'].includes(next) && !data!.reviews.ready}
                   onClick={() => {
                     setAction(next);
                     setActionError('');

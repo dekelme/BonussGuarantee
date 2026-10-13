@@ -92,6 +92,7 @@ async function checkCapacity(db: D1Database, g: Guarantee, a: Amendment) {
       availableMinor: f.availableMinor + (own?.reservedMinor ?? 0),
     },
     g.principalMinor,
+    { existingGuarantee: true },
   );
   const failures = checks.filter((x) => !x.pass);
   if (failures.length) deny(failures.map((x) => x.label).join(' · '), 422);

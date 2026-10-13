@@ -1,3 +1,4 @@
+import { Reviews } from './pages/Reviews';
 import { useState } from 'react';
 import { useQueryState, updateView } from './lib/query-state';
 import {
@@ -35,6 +36,7 @@ import { EntityForm, type EntityKind } from './features/EntityForm';
 const navigation = [
   { id: 'dashboard', label: 'סקירת תיק', icon: LayoutDashboard },
   { id: 'guarantees', label: 'ערבויות', icon: ShieldCheck },
+  { id: 'reviews', label: 'תור אישורים', icon: ShieldCheck },
   { id: 'facilities', label: 'מסגרות', icon: Layers3 },
   { id: 'companies', label: 'חברות וקבוצות', icon: Building2 },
   { id: 'beneficiaries', label: 'מוטבים', icon: Landmark },
@@ -50,7 +52,7 @@ export default function App() {
   const [revision, setRevision] = useState(0),
     [page] = useQueryState(
       'page',
-      'guarantees',
+      'reviews',
       navigation.map((n) => n.id),
     ),
     [status] = useQueryState('g.status', 'active', ['', 'pipeline', ...Object.keys(statuses)]);
@@ -224,6 +226,9 @@ export default function App() {
               <Loading />
             ) : (
               <>
+                {page === 'reviews' && (
+                  <Reviews revision={revision} user={b.user} onNew={() => setNewRequest(true)} />
+                )}
                 {page === 'dashboard' && (
                   <Dashboard data={p} onSelect={setSelected} onNavigate={navigate} />
                 )}
@@ -340,6 +345,7 @@ export default function App() {
         <EntityForm
           kind={entity}
           bootstrap={b}
+          onDirectoryChanged={refresh}
           onClose={() => setEntity(undefined)}
           onSaved={() => {
             setEntity(undefined);

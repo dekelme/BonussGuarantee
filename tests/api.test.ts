@@ -2928,3 +2928,403 @@ describe('Development comments integration', () => {
     expect(after.convertedMinor).toBe(200000);
   });
 });
+
+describe('October 13 non-red comments: parallel reviews and facility lifecycle', () => {
+  async function newRequest(cookie: string) {
+    const r = await request('/guarantees', input, cookie);
+    expect(r.status, await r.clone().text()).toBe(201);
+    return ((await r.json()) as { id: string }).id;
+  }
+  function version(id: string) {
+    return Number(db.prepare('SELECT version FROM requests WHERE id=?').get(id)?.version);
+  }
+  async function startReviews(
+    id: string,
+    cookie: string,
+    tasks = [
+      { scope: 'underwriting', assigneeId: 'approver' },
+      { scope: 'legal', assigneeId: 'manager' },
+    ],
+  ) {
+    const r = await request(
+      `/guarantees/${id}/reviews`,
+      { version: version(id), reason: 'Check terms and customer wording', tasks },
+      cookie,
+    );
+    expect(r.status, await r.clone().text()).toBe(201);
+    return (await (
+      await request(`/guarantees/${id}/reviews`, undefined, cookie)
+    ).json()) as import('../shared/reviews').ReviewState;
+  }
+  async function reviewDecision(id: string, taskId: string, cookie: string, decision = 'approved') {
+    return request(
+      `/guarantees/${id}/reviews/${taskId}`,
+      {
+        decision,
+        reason:
+          decision === 'returned' ? 'Customer must correct wording' : 'Terms reviewed and approved',
+      },
+      cookie,
+    );
+  }
+  async function reviewDraft(id: string, cookie: string, documentVersion = 1) {
+    const r = await request(
+      '/documents',
+      {
+        entityId: id,
+        entityType: 'guarantee',
+        name: 'Customer wording',
+        kind: 'נוסח ערבות',
+        url: 'https://example.test/wording',
+        version: documentVersion,
+        notes: 'Customer supplied wording',
+      },
+      cookie,
+    );
+    expect(r.status, await r.clone().text()).toBe(201);
+    return ((await r.json()) as { id: string }).id;
+  }
+  it('runs reviews in either order, gates payment atomically, and reuses legal approval for issuance', async () => {
+    db.exec("UPDATE users SET canUnderwrite=1 WHERE id='approver'");
+    const operator = await login('operator'),
+      approver = await login('approver'),
+      manager = await login('manager');
+    const id = await newRequest(operator),
+      state = await startReviews(id, operator);
+    const legal = state.tasks.find((t) => t.scope === 'legal')!,
+      underwriting = state.tasks.find((t) => t.scope === 'underwriting')!;
+    expect(legal.instructions).toBe('Check terms and customer wording');
+    expect((await reviewDecision(id, legal.id, manager)).status).toBe(422);
+    const draftId = await reviewDraft(id, operator);
+    expect((await reviewDecision(id, legal.id, manager)).status).toBe(200);
+    expect((await reviewDecision(id, legal.id, manager)).status).toBe(409);
+    expect(
+      db.prepare('SELECT wordingApproved FROM issuance_readiness WHERE requestId=?').get(id)
+        ?.wordingApproved,
+    ).toBe(1);
+    expect(
+      db.prepare('SELECT documentId FROM wording_reviews WHERE requestId=?').get(id)?.documentId,
+    ).toBe(draftId);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          { action: 'approve', version: version(id), reason: 'Business approval' },
+          approver,
+        )
+      ).status,
+    ).toBe(422);
+    expect(() => db.prepare("UPDATE requests SET status='payment' WHERE id=?").run(id)).toThrow(
+      'REVIEW_APPROVALS_REQUIRED',
+    );
+    const mine = (await (
+      await request('/reviews?scope=mine&status=pending', undefined, approver)
+    ).json()) as { items: { id: string }[]; total: number };
+    expect(mine.total).toBe(1);
+    expect(mine.items[0].id).toBe(underwriting.id);
+    expect((await reviewDecision(id, underwriting.id, approver)).status).toBe(200);
+    const ready = (await (
+      await request(`/guarantees/${id}/reviews`, undefined, operator)
+    ).json()) as import('../shared/reviews').ReviewState;
+    expect(ready.ready).toBe(1);
+    expect(ready.tasks.map((t) => t.actorName)).toEqual(['manager', 'approver']);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          { action: 'approve', version: version(id), reason: 'Business approval' },
+          approver,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          { action: 'payment', version: version(id), reason: 'Payment checked' },
+          operator,
+        )
+      ).status,
+    ).toBe(200);
+  });
+  it('returns clarifications to the operator, releases the reservation, and requires a fresh round', async () => {
+    const operator = await login('operator'),
+      manager = await login('manager'),
+      approver = await login('approver');
+    const id = await newRequest(operator),
+      state = await startReviews(id, operator, [{ scope: 'legal', assigneeId: 'manager' }]);
+    expect((await reviewDecision(id, state.tasks[0].id, manager, 'returned')).status).toBe(200);
+    expect(db.prepare('SELECT status FROM requests WHERE id=?').get(id)?.status).toBe('draft');
+    expect(
+      db.prepare("SELECT reservedMinor FROM facility_balances WHERE id='f'").get()?.reservedMinor,
+    ).toBe(0);
+    const queue = (await (
+      await request('/reviews?scope=mine&status=returned', undefined, operator)
+    ).json()) as { total: number };
+    expect(queue.total).toBe(1);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/draft`,
+          { ...input, version: version(id), notes: 'Customer corrected the draft' },
+          operator,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          { action: 'submit', version: version(id), reason: 'Corrected request' },
+          operator,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          { action: 'approve', version: version(id), reason: 'Business approval' },
+          approver,
+        )
+      ).status,
+    ).toBe(422);
+    await reviewDraft(id, operator);
+    const fresh = await startReviews(id, operator, [{ scope: 'legal', assigneeId: 'manager' }]);
+    expect(fresh.history[0].decision).toBe('returned');
+    expect((await reviewDecision(id, fresh.tasks[0].id, manager)).status).toBe(200);
+    expect((await reviewDecision(id, state.tasks[0].id, manager)).status).toBe(404);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          { action: 'approve', version: version(id), reason: 'Business approval' },
+          approver,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      db
+        .prepare("SELECT COUNT(*) n FROM events WHERE entityId=? AND action LIKE '%הוחזר להבהרות%'")
+        .get(id)?.n,
+    ).toBe(1);
+  });
+  it('invalidates approval when wording is replaced and lets a manager restart a paid request without losing payment evidence', async () => {
+    const operator = await login('operator'),
+      manager = await login('manager'),
+      approver = await login('approver');
+    const id = await newRequest(operator);
+    await reviewDraft(id, operator);
+    let state = await startReviews(id, operator, [{ scope: 'legal', assigneeId: 'manager' }]);
+    expect((await reviewDecision(id, state.tasks[0].id, manager)).status).toBe(200);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          { action: 'approve', version: version(id), reason: 'Business approval' },
+          approver,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          {
+            action: 'payment',
+            version: version(id),
+            reason: 'Bank verified',
+            reference: 'REAL-RECEIPT',
+          },
+          operator,
+        )
+      ).status,
+    ).toBe(200);
+    await reviewDraft(id, operator, 2);
+    expect(
+      db.prepare('SELECT ready FROM workflow_review_readiness WHERE requestId=?').get(id)?.ready,
+    ).toBe(0);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/reviews`,
+          {
+            version: version(id),
+            reason: 'New round',
+            tasks: [{ scope: 'legal', assigneeId: 'manager' }],
+          },
+          operator,
+        )
+      ).status,
+    ).toBe(422);
+    state = await startReviews(id, manager, [{ scope: 'legal', assigneeId: 'manager' }]);
+    expect(db.prepare('SELECT status,paymentReference FROM requests WHERE id=?').get(id)).toEqual({
+      status: 'draft',
+      paymentReference: 'REAL-RECEIPT',
+    });
+    expect((await reviewDecision(id, state.tasks[0].id, manager)).status).toBe(200);
+    db.prepare('UPDATE requests SET notes=? WHERE id=?').run('New underwriting information', id);
+    expect(
+      db.prepare('SELECT current,ready FROM workflow_review_readiness WHERE requestId=?').get(id),
+    ).toEqual({ current: 0, ready: 0 });
+  });
+  it('enforces reviewer scopes, assignment, independent approval and active accounts', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver'),
+      manager = await login('manager'),
+      admin = await login('admin'),
+      viewer = await login('viewer');
+    const id = await newRequest(operator);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/reviews`,
+          {
+            version: version(id),
+            reason: 'Invalid reviewer',
+            tasks: [{ scope: 'underwriting', assigneeId: 'approver' }],
+          },
+          operator,
+        )
+      ).status,
+    ).toBe(422);
+    db.exec("UPDATE users SET canUnderwrite=1 WHERE id='approver'");
+    const state = await startReviews(id, operator, [
+      { scope: 'underwriting', assigneeId: 'approver' },
+    ]);
+    expect((await reviewDecision(id, state.tasks[0].id, viewer)).status).toBe(403);
+    db.exec("UPDATE users SET canUnderwrite=0 WHERE id='approver'");
+    expect((await reviewDecision(id, state.tasks[0].id, approver)).status).toBe(403);
+    expect((await reviewDecision(id, state.tasks[0].id, manager)).status).toBe(200);
+    const own = await newRequest(admin),
+      ownState = await startReviews(own, admin, [{ scope: 'underwriting', assigneeId: 'admin' }]);
+    expect((await reviewDecision(own, ownState.tasks[0].id, admin)).status).toBe(200);
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/reviews`,
+          {
+            version: version(id),
+            reason: 'Unauthorized setup',
+            tasks: [{ scope: 'legal', assigneeId: 'manager' }],
+          },
+          viewer,
+        )
+      ).status,
+    ).toBe(403);
+  });
+  it('allows existing guarantee amendments on Run-Off, blocks new issuance and cancellation with exposure', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver'),
+      manager = await login('manager');
+    const id = await issuedFixture(operator, approver);
+    db.exec("UPDATE facilities SET status='runoff' WHERE id='f'");
+    expect((await request('/guarantees', input, operator)).status).toBe(422);
+    const amendment = await startAmendment(id, manager, 200000);
+    await amendmentDocument(amendment.id, 'טופס בקשת שינוי חתום', operator);
+    expect((await amendmentAction(amendment.id, 'submit', manager)).status).toBe(200);
+    expect(() => db.exec("UPDATE facilities SET status='cancelled' WHERE id='f'")).toThrow(
+      'FACILITY_HAS_GUARANTEES',
+    );
+    const f = (await (await request('/facilities/f', undefined, manager)).json()) as {
+      facility: Record<string, unknown>;
+    };
+    expect(
+      (
+        await request(
+          '/facilities/f',
+          {
+            ...f.facility,
+            status: 'cancelled',
+            insuredMinor: 0,
+            underwritingNotes: '',
+            reason: 'Close line',
+          },
+          manager,
+        )
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        (await (await request('/facilities?status=runoff', undefined, manager)).json()) as {
+          total: number;
+        }
+      ).total,
+    ).toBe(1);
+  });
+  it('blocks initial reserved issuance after Run-Off and reports expired facilities by business date', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver');
+    const id = await newRequest(operator);
+    db.exec("UPDATE facilities SET status='runoff' WHERE id='f'");
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/actions`,
+          { action: 'approve', version: version(id), reason: 'Business approval' },
+          approver,
+        )
+      ).status,
+    ).toBe(422);
+    expect(() => db.prepare("UPDATE requests SET status='payment' WHERE id=?").run(id)).toThrow(
+      'FACILITY_CLOSED_TO_ISSUANCE',
+    );
+    db.exec("UPDATE facilities SET expiresOn='2000-01-01' WHERE id='f'");
+    expect(
+      (
+        (await (await request('/facilities?status=expired', undefined, operator)).json()) as {
+          total: number;
+        }
+      ).total,
+    ).toBe(1);
+    expect(
+      (
+        (await (await request('/facilities?status=runoff', undefined, operator)).json()) as {
+          total: number;
+        }
+      ).total,
+    ).toBe(0);
+  });
+  it('persists separately assigned reviewer permissions through the administrator account editor', async () => {
+    const admin = await login('admin');
+    const r = await request(
+      '/users/approver',
+      {
+        name: 'Underwriter',
+        role: 'approver',
+        active: true,
+        version: 1,
+        reason: 'Assign underwriting review',
+        canUnderwrite: true,
+        canReviewLegal: false,
+      },
+      admin,
+    );
+    expect(r.status, await r.clone().text()).toBe(200);
+    const cookie = await login('approver');
+    const session = (await (await request('/auth/session', undefined, cookie)).json()) as {
+      user: { canUnderwrite: number; canReviewLegal: number };
+    };
+    expect(session.user.canUnderwrite).toBe(1);
+    expect(session.user.canReviewLegal).toBe(0);
+    const account = db.prepare("SELECT version FROM users WHERE id='approver'").get()!;
+    expect(
+      (
+        await request(
+          '/users/approver',
+          {
+            name: 'Renamed',
+            role: 'approver',
+            active: true,
+            version: account.version,
+            reason: 'Keep reviewer flags',
+          },
+          admin,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      db.prepare("SELECT canUnderwrite FROM users WHERE id='approver'").get()?.canUnderwrite,
+    ).toBe(1);
+  });
+});

@@ -1,3 +1,4 @@
+import { facilityStatuses, effectiveFacilityStatus } from '../../shared/facility-status';
 import { useQueryState } from '../lib/query-state';
 import { DocumentsPanel } from './DocumentsPanel';
 import { HistoryPanel } from './HistoryPanel';
@@ -153,18 +154,7 @@ export function FacilityDetail({
                           ['סכום מבוטח', money(f.insuredMinor ?? 0)],
                           ['תחילת המסגרת', date(f.startsOn ?? '')],
                           ['תוקף', date(f.expiresOn)],
-                          [
-                            'סטטוס',
-                            (
-                              {
-                                draft: 'טיוטה',
-                                active: 'פעילה',
-                                renewal: 'בחידוש',
-                                expired: 'פקעה',
-                                cancelled: 'בוטלה',
-                              } as Record<string, string>
-                            )[f.status],
-                          ],
+                          ['סטטוס', facilityStatuses[effectiveFacilityStatus(f)]],
                         ].map(([k, v]) => (
                           <div key={k}>
                             <dt>{k}</dt>
@@ -432,13 +422,7 @@ function FacilityEditor({
         </Field>
         <Field label="סטטוס">
           <select name="status" defaultValue={f.status}>
-            {Object.entries({
-              draft: 'טיוטה',
-              active: 'פעילה',
-              renewal: 'בחידוש',
-              expired: 'פקעה',
-              cancelled: 'בוטלה',
-            }).map(([v, l]) => (
+            {Object.entries(facilityStatuses).map(([v, l]) => (
               <option key={v} value={v}>
                 {l}
               </option>

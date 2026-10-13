@@ -42,6 +42,32 @@ export function getIssuanceReadiness(db: D1Database, id: string) {
     .bind(id)
     .first<IssuanceReadiness>();
 }
+export function wordingReviewStatement(
+  db: D1Database,
+  requestId: string,
+  input: {
+    id: string;
+    documentId: string;
+    decision: 'approved' | 'rejected';
+    actor: string;
+    reference: string;
+    reason: string;
+  },
+) {
+  return db
+    .prepare(
+      'INSERT INTO wording_reviews(id,requestId,documentId,decision,termsJson,baseTermsJson,actor,reference,reason) SELECT ?,requestId,?,?,termsJson,baseTermsJson,?,?,? FROM customer_document_terms WHERE requestId=?',
+    )
+    .bind(
+      input.id,
+      input.documentId,
+      input.decision,
+      input.actor,
+      input.reference,
+      input.reason,
+      requestId,
+    );
+}
 issuance.get('/guarantees/:id/issuance', async (c) => {
   const id = c.req.param('id');
   const readiness = await getIssuanceReadiness(c.env.DB, id);
@@ -83,9 +109,7 @@ issuance.post('/guarantees/:id/wording-review', async (c) => {
   const reviewId = crypto.randomUUID();
   await c.env.DB.batch(
     versionedStatements(c.env.DB, 'requests', id, x.version, [
-      c.env.DB.prepare(
-        'INSERT INTO wording_reviews(id,requestId,documentId,decision,termsJson,baseTermsJson,actor,reference,reason) SELECT ?,requestId,?,?,termsJson,baseTermsJson,?,?,? FROM customer_document_terms WHERE requestId=?',
-      ).bind(reviewId, x.documentId, x.decision, user.id, x.reference, x.reason, id),
+      wordingReviewStatement(c.env.DB, id, { ...x, id: reviewId, actor: user.id }),
       eventStatement(c.env.DB, {
         entityType: 'guarantee',
         entityId: id,

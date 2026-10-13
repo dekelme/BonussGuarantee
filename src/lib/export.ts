@@ -1,3 +1,4 @@
+import { facilityStatuses, effectiveFacilityStatus } from '../../shared/facility-status';
 import ExcelJS from 'exceljs';
 import { guaranteeTypes, statuses, type Guarantee, type Facility } from '../../shared/domain';
 import { actualUtilization, committedUtilization } from '../../shared/facility-view';
@@ -223,6 +224,7 @@ export async function exportFacilities(rows: Facility[]) {
     { header: 'מסגרת', key: 'name', width: 30 },
     { header: 'חברה', key: 'companyName', width: 30 },
     { header: 'קבוצה', key: 'companyGroup', width: 25 },
+    { header: 'מצב מסגרת', key: 'facilityStatus', width: 34 },
     { header: 'מאושר ₪', key: 'approved', width: 22 },
     { header: 'קרן בניצול ₪', key: 'active', width: 22 },
     { header: 'בתהליך ₪', key: 'reserved', width: 22 },
@@ -235,6 +237,7 @@ export async function exportFacilities(rows: Facility[]) {
   rows.forEach((f) =>
     sheet.addRow({
       ...f,
+      facilityStatus: facilityStatuses[effectiveFacilityStatus(f)],
       approved: f.limitMinor / 100,
       active: f.activeMinor / 100,
       reserved: f.reservedMinor / 100,

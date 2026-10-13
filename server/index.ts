@@ -1,3 +1,4 @@
+import { reviews } from './reviews';
 import { Hono } from 'hono';
 import { releaseExpired } from './release';
 import { HTTPException } from 'hono/http-exception';
@@ -75,6 +76,7 @@ app.use('/api/*', async (c, next) => {
   }
 });
 app.route('/api', accounts);
+app.route('/api', reviews);
 app.route('/api/facilities', facilities);
 app.route('/api', indexation);
 app.route('/api', directories);
@@ -113,6 +115,15 @@ app.get('/api/audit', async (c) => {
 });
 app.notFound((c) => c.json({ error: 'הנתיב אינו קיים' }, 404));
 app.onError((err, c) => {
+  const reviewErrors: Record<string, string> = {
+    FACILITY_HAS_GUARANTEES: 'לא ניתן לבטל מסגרת שיש בה ניצול או שריון. יש לבחור Run-Off.',
+    FACILITY_CLOSED_TO_ISSUANCE: 'המסגרת סגורה להנפקות חדשות',
+    REVIEW_APPROVALS_REQUIRED:
+      'יש להשלים את כל הבדיקות שנבחרו, לתנאים ולנוסח הנוכחיים, לפני מעבר לתשלום',
+    REVIEW_DECISION_INVALID: 'הבקשה או ההרשאה השתנו. יש לרענן את סבב האישורים',
+  };
+  for (const [code, error] of Object.entries(reviewErrors))
+    if (err.message.includes(code)) return c.json({ error }, 422);
   if (err.message.includes('REFUND_EVIDENCE_REQUIRED'))
     return c.json(
       { error: 'להחזר נדרשים החזרת ערבות פיזית ומכתב ביטול מהמוטב, מאומתים בידי מנהל' },

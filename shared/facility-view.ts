@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import type { Facility } from './domain';
+import { facilityStatusFilterSchema } from './facility-status';
 
 export const facilityViewSchema = z
   .object({
     search: z.string().max(200).default(''),
-    status: z.enum(['', 'draft', 'active', 'renewal', 'expired', 'cancelled']).default(''),
+    status: facilityStatusFilterSchema.default(''),
     risk: z.enum(['', 'normal', 'warning', 'danger']).default(''),
     sort: z.enum(['name', 'available', 'actual', 'committed', 'expiry']).default('name'),
     direction: z.enum(['asc', 'desc']).default('asc'),

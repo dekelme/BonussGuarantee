@@ -60,8 +60,8 @@ export function Modal({
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
-    dialog?.showModal();
     const previous = document.activeElement;
+    dialog?.showModal();
     return () => {
       dialog?.close();
       if (previous instanceof HTMLElement) previous.focus();
