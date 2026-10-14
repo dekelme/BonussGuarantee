@@ -117,7 +117,7 @@ documentWorkflow.post('/guarantees/:id/document-data', async (c) => {
 documentWorkflow.post('/guarantees/:id/generate-document', async (c) => {
   const u = c.get('user');
   requirePermission(u, 'write');
-  requirePermission(u, 'export');
+  requirePermission(u, 'documents');
   const x = z
     .object({
       kind: kindSchema,

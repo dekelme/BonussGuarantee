@@ -31,7 +31,7 @@ export function Guarantees({
   bootstrap: Bootstrap;
   revision: number;
   onSelect: (id: string) => void;
-  onNew: () => void;
+  onNew?: () => void;
   pipeline?: boolean;
   initialSearch?: string;
   initialFacility?: string;
@@ -137,7 +137,7 @@ export function Guarantees({
               </button>
             </>
           )}
-          {allowNew && can(bootstrap.user.role, 'write') && (
+          {allowNew && onNew && can(bootstrap.user.role, 'write') && (
             <button className="button primary" onClick={onNew}>
               <Plus size={18} />
               בקשה חדשה

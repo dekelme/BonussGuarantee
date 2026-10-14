@@ -261,9 +261,9 @@ export function GuaranteeDetail({
               )}
               {tab === 'pricing' && (
                 <>
-                  {can(role, 'export') && (
+                  {can(role, 'documents') && (
                     <button className="button secondary" onClick={() => setTab('documents')}>
-                      הפקת נספח עמלות מהתבנית
+                      לנספח העמלות ולמסמכים
                     </button>
                   )}
                   <p className="form-note">

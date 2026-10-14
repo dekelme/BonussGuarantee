@@ -432,7 +432,7 @@ amendments.post('/amendments/:id/generate-document', async (c) => {
   const db = c.env.DB,
     u = c.get('user');
   requirePermission(u, 'write');
-  requirePermission(u, 'export');
+  requirePermission(u, 'documents');
   const x = z
     .object({ version: z.number().int().positive(), kind: z.enum(['draft', 'fees']) })
     .parse(await c.req.json());

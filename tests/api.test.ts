@@ -2066,11 +2066,12 @@ describe('Authenticated application integration', () => {
   });
   it('keeps exports consistent with filtered lists and produces an escaped fee annex', async () => {
     const cookie = await login('operator');
+    const manager = await login('manager');
     const { id } = (await (await request('/guarantees', input, cookie)).json()) as { id: string };
-    expect(await (await request('/export?status=active', undefined, cookie)).json()).toEqual([]);
+    expect(await (await request('/export?status=active', undefined, manager)).json()).toEqual([]);
     expect(
       (await (
-        await request('/export?status=approval&amountFrom=999', undefined, cookie)
+        await request('/export?status=approval&amountFrom=999', undefined, manager)
       ).json()) as unknown[],
     ).toHaveLength(1);
     db.exec("UPDATE companies SET name='<script>alert(1)</script>' WHERE id='c'");
@@ -2385,6 +2386,7 @@ describe('Authenticated application integration', () => {
   });
   it('filters and paginates facility utilization on the server with a matching audited export', async () => {
     const operator = await login('operator'),
+      manager = await login('manager'),
       viewer = await login('viewer');
     for (let i = 0; i < 21; i++)
       db.prepare(
@@ -2399,7 +2401,7 @@ describe('Authenticated application integration', () => {
       await request(
         '/facilities?search=Paged&page=2&direction=desc&export=true',
         undefined,
-        operator,
+        manager,
       )
     ).json()) as { items: { name: string }[] };
     expect(report.items).toHaveLength(21);
@@ -3326,5 +3328,64 @@ describe('October 13 non-red comments: parallel reviews and facility lifecycle',
     expect(
       db.prepare("SELECT canUnderwrite FROM users WHERE id='approver'").get()?.canUnderwrite,
     ).toBe(1);
+  });
+});
+
+describe('Manager-only Excel exports', () => {
+  const endpoints = [
+    '/export',
+    '/tracking-export',
+    '/facilities?export=true',
+    '/commissions?export=true',
+    '/reports/credit-conversion?export=true',
+  ];
+  it('rejects every bulk export for viewers, operators and approvers at the API boundary', async () => {
+    for (const role of ['viewer', 'operator', 'approver']) {
+      const cookie = await login(role);
+      for (const path of endpoints) {
+        const r = await request(path, undefined, cookie);
+        expect(r.status, `${role}: ${path}`).toBe(403);
+      }
+      for (const path of [
+        '/guarantees',
+        '/facilities',
+        '/commissions',
+        '/reports/credit-conversion',
+      ])
+        expect((await request(path, undefined, cookie)).status, `${role}: ${path}`).toBe(200);
+    }
+    expect(db.prepare("SELECT COUNT(*) n FROM events WHERE entityType='export'").get()?.n).toBe(0);
+  });
+  it('allows managers and administrators to export with an audit trail', async () => {
+    for (const role of ['manager', 'admin']) {
+      const cookie = await login(role);
+      for (const path of endpoints) {
+        const r = await request(path, undefined, cookie);
+        expect(r.status, `${role}: ${path} ${await r.clone().text()}`).toBe(200);
+      }
+    }
+    expect(db.prepare("SELECT COUNT(*) n FROM events WHERE entityType='export'").get()?.n).toBe(10);
+  });
+  it('keeps operational document generation and payment notices available without Excel permission', async () => {
+    for (const role of ['operator', 'approver']) {
+      const cookie = await login(role);
+      const created = await request(
+        '/guarantees',
+        { ...input, contractNumber: 'DOCUMENT-TEST' },
+        cookie,
+      );
+      expect(created.status).toBe(201);
+      const { id } = (await created.json()) as { id: string };
+      expect((await request(`/guarantees/${id}/payment-notice`, undefined, cookie)).status).toBe(
+        200,
+      );
+      const generated = await request(
+        `/guarantees/${id}/generate-document`,
+        { kind: 'fees', version: 1, profileVersion: 0 },
+        cookie,
+      );
+      expect(generated.status, await generated.clone().text()).toBe(201);
+      expect((await request('/export', undefined, cookie)).status).toBe(403);
+    }
   });
 });

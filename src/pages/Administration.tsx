@@ -91,6 +91,7 @@ export function Administration({
           onSaved={() => {
             setEditing(undefined);
             setRevision((x) => x + 1);
+            onChanged();
           }}
         />
       )}
@@ -101,6 +102,7 @@ export function Administration({
           onDeleted={() => {
             setDeleting(undefined);
             setRevision((x) => x + 1);
+            onChanged();
           }}
         />
       )}

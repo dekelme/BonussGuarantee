@@ -65,7 +65,6 @@ export function FrontersPage({
         bootstrap={bootstrap}
         revision={revision}
         onSelect={onSelect}
-        onNew={() => {}}
         initialStatus=""
         queryPrefix="fronter.g"
         issuedOnly

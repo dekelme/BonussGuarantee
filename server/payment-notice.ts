@@ -16,7 +16,8 @@ const amount = (value: number) =>
 export const paymentNotices = new Hono<{ Bindings: Env; Variables: { user: User } }>();
 paymentNotices.get('/guarantees/:id/payment-notice', async (c) => {
   const user = c.get('user');
-  if (!can(user.role, 'export')) throw new HTTPException(403, { message: 'אין הרשאת הפקת מסמך' });
+  if (!can(user.role, 'documents'))
+    throw new HTTPException(403, { message: 'אין הרשאת הפקת מסמך' });
   const g = await getGuarantee(c.env.DB, c.req.param('id'));
   if (!g) throw new HTTPException(404, { message: 'בקשה לא נמצאה' });
   const rows = [

@@ -504,7 +504,8 @@ export const permissions: Record<string, Role[]> = {
   approve: ['approver', 'manager', 'admin'],
   sensitive: ['manager', 'admin'],
   audit: ['manager', 'admin'],
-  export: ['operator', 'approver', 'manager', 'admin'],
+  export: ['manager', 'admin'],
+  documents: ['operator', 'approver', 'manager', 'admin'],
   admin: ['admin'],
 };
 export const can = (role: Role, permission: string) =>

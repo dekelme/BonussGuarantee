@@ -2,29 +2,35 @@ import { useQueryState } from '../lib/query-state';
 import { useId } from 'react';
 import { guaranteeTypes, type Portfolio } from '../../shared/domain';
 import { money } from '../lib/format';
+import { runoffScale, runoffLabels, type RunoffMode } from '../../shared/charts';
 export function RunoffChart({ data }: { data: Portfolio['runoff'] }) {
   const gradientId = useId();
-  const [mode, setMode] = useQueryState<'principal' | 'exposure'>('chart.mode', 'principal', [
+  const [mode, setMode] = useQueryState<RunoffMode>('chart.mode', 'principal', [
     'principal',
     'exposure',
   ]);
-  const max = Math.max(...data.map((x) => x[mode]), 1);
-  const coords = data.map((d, i) => `${50 + i * 68},${125 - (d[mode] / max) * 95}`);
+  const { max, identical } = runoffScale(data);
+  const scale = Math.max(max, 1);
+  const coords = data.map((d, i) => `${50 + i * 68},${125 - (d[mode] / scale) * 95}`);
   const path = coords.join(' ');
   return (
     <>
       <div className="chart-legend">
         <span>
-          <i className="legend-dot" /> חשיפה צפויה ללא הנפקות והארכות
+          <i className="legend-dot" /> {runoffLabels[mode]}
         </span>
         <div className="segmented">
           <button
+            type="button"
+            aria-pressed={mode === 'principal'}
             className={mode === 'principal' ? 'selected' : ''}
             onClick={() => setMode('principal')}
           >
             קרן
           </button>
           <button
+            type="button"
+            aria-pressed={mode === 'exposure'}
             className={mode === 'exposure' ? 'selected' : ''}
             onClick={() => setMode('exposure')}
           >
@@ -36,7 +42,7 @@ export function RunoffChart({ data }: { data: Portfolio['runoff'] }) {
         viewBox="0 0 580 166"
         className="runoff-chart"
         role="img"
-        aria-label="תחזית חשיפה לשמונה רבעונים"
+        aria-label={`${runoffLabels[mode]} — שמונה רבעונים`}
       >
         <defs>
           <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
@@ -59,7 +65,7 @@ export function RunoffChart({ data }: { data: Portfolio['runoff'] }) {
           <g key={d.label}>
             <circle
               cx={50 + i * 68}
-              cy={125 - (d[mode] / max) * 95}
+              cy={125 - (d[mode] / scale) * 95}
               r="4"
               fill="white"
               stroke="#49afc2"
@@ -78,6 +84,11 @@ export function RunoffChart({ data }: { data: Portfolio['runoff'] }) {
           {money(max, true)}
         </text>
       </svg>
+      {identical && (
+        <p className="form-note" role="status">
+          הקרן והסכום המשוערך זהים בנתונים הנוכחיים, ולכן שני המצבים מציגים אותה עקומה.
+        </p>
+      )}
     </>
   );
 }
