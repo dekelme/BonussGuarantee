@@ -1104,15 +1104,6 @@ input:read-only {
 .empty p {
   font-size: 11px;
 }
-.loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 60px;
-  color: #7899a9;
-  font-size: 13px;
-}
 .spin {
   animation: spin 1s linear infinite;
 }

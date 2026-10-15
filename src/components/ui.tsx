@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode, type FormEvent } from 'react';
-import { X, Check, ChevronLeft, LoaderCircle, Inbox } from 'lucide-react';
+import { X, Check, ChevronLeft, Inbox } from 'lucide-react';
+import { BrandLoading } from './BrandLoading';
 import { pipeline, statuses, type Status } from '../../shared/domain';
 export function Badge({ status }: { status: Status }) {
   return (
@@ -154,14 +155,7 @@ export function Empty({
     </div>
   );
 }
-export function Loading() {
-  return (
-    <div className="loading">
-      <LoaderCircle className="spin" size={24} />
-      <span>טוען נתונים…</span>
-    </div>
-  );
-}
+export const Loading = BrandLoading;
 export function ErrorBox({ message }: { message: string }) {
   return message ? (
     <div className="error" role="alert">

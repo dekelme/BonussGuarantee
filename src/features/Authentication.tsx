@@ -75,7 +75,7 @@ export function Authentication({ children }: { children: ReactNode }) {
   if (checking)
     return (
       <div className="login-screen">
-        <Loading />
+        <Loading full />
       </div>
     );
   if (session && !session.mustChangePassword)
