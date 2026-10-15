@@ -4,6 +4,8 @@ import { api } from '../lib/api';
 import { ErrorBox, Loading } from '../components/ui';
 import { PasswordInput } from '../components/PasswordInput';
 import type { User } from '../../shared/domain';
+import { RolePreviewWorkspace } from './role-preview/RolePreview';
+import { clearPreviewSelection } from './role-preview/state';
 type Session = { user: User; mustChangePassword: boolean };
 export function Authentication({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session>(),
@@ -19,6 +21,7 @@ export function Authentication({ children }: { children: ReactNode }) {
       .catch(() => {})
       .finally(() => setChecking(false));
     const expired = () => {
+      clearPreviewSelection();
       setSession(undefined);
       setPassword('');
       setError('הכניסה הסתיימה. יש להתחבר מחדש.');
@@ -32,6 +35,7 @@ export function Authentication({ children }: { children: ReactNode }) {
     const reset = () => {
       clearTimeout(timer);
       timer = window.setTimeout(() => {
+        clearPreviewSelection();
         void api('/auth/logout', {}).catch(() => {});
         setSession(undefined);
         setPassword('');
@@ -74,7 +78,12 @@ export function Authentication({ children }: { children: ReactNode }) {
         <Loading />
       </div>
     );
-  if (session && !session.mustChangePassword) return children;
+  if (session && !session.mustChangePassword)
+    return (
+      <RolePreviewWorkspace key={session.user.id} user={session.user}>
+        {children}
+      </RolePreviewWorkspace>
+    );
   return (
     <div className="login-screen">
       <section className="login-window">

@@ -25,6 +25,8 @@ import { developmentReports } from './development-reports';
 import { documentWorkflow } from './document-workflow';
 import { trackingExport } from './tracking-export';
 import { amendments } from './amendments';
+import { applyRolePreview } from './role-preview';
+import { ROLE_PREVIEW_HEADER } from '../shared/role-preview';
 const app = new Hono<AppContext>();
 app.use('/api/*', async (c, next) =>
   bodyLimit({
@@ -52,6 +54,15 @@ app.use('/api/*', async (c, next) => {
         throw new HTTPException(403, { message: 'החשבון צריך להתאים לזהות הארגונית המחוברת' });
       c.set('account', account);
       c.set('user', publicUser(account));
+      c.set(
+        'user',
+        applyRolePreview(
+          publicUser(account),
+          c.req.header(ROLE_PREVIEW_HEADER),
+          c.req.method,
+          c.req.path,
+        ),
+      );
       if (passwordExpired(account) && !c.req.path.startsWith('/api/auth/'))
         throw new HTTPException(403, { message: 'יש להחליף סיסמה לפני המשך העבודה' });
     }

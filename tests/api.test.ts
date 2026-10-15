@@ -73,12 +73,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
   db.close();
 });
-async function request(path: string, body?: unknown, cookie = '', origin = 'http://localhost') {
+async function request(
+  path: string,
+  body?: unknown,
+  cookie = '',
+  origin = 'http://localhost',
+  extraHeaders: Record<string, string> = {},
+) {
   return app.request(
     `http://localhost/api${path}`,
     {
       method: body === undefined ? 'GET' : 'POST',
-      headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: cookie },
+      headers: {
+        Origin: origin,
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        ...extraHeaders,
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     },
     env,
@@ -3387,5 +3398,37 @@ describe('Manager-only Excel exports', () => {
       expect(generated.status, await generated.clone().text()).toBe(201);
       expect((await request('/export', undefined, cookie)).status).toBe(403);
     }
+  });
+});
+
+describe('admin role preview API', () => {
+  it('enforces simulated permissions, blocks writes and restores the real administrator', async () => {
+    const cookie = await login('admin');
+    const headers = { 'X-Bonuss-Preview-Role': 'viewer' };
+    const previewRequest = (path: string, body?: unknown) =>
+      request(path, body, cookie, 'http://localhost', headers);
+    expect(
+      ((await (await previewRequest('/bootstrap')).json()) as { user: { role: string } }).user.role,
+    ).toBe('viewer');
+    expect((await previewRequest('/users')).status).toBe(403);
+    expect((await previewRequest('/export')).status).toBe(403);
+    expect((await previewRequest('/companies', { name: 'Never created' })).status).toBe(403);
+    expect(db.prepare('SELECT COUNT(*) n FROM companies').get()?.n).toBe(1);
+    expect(
+      ((await (await previewRequest('/auth/session')).json()) as { user: { role: string } }).user
+        .role,
+    ).toBe('admin');
+    expect((await request('/users', undefined, cookie)).status).toBe(200);
+    expect(db.prepare("SELECT role FROM users WHERE id='admin'").get()?.role).toBe('admin');
+    expect((await previewRequest('/auth/logout', {})).status).toBe(200);
+    expect((await request('/bootstrap', undefined, cookie)).status).toBe(401);
+  });
+  it('rejects forged preview headers from non-admin accounts', async () => {
+    const cookie = await login('operator');
+    const response = await request('/bootstrap', undefined, cookie, 'http://localhost', {
+      'X-Bonuss-Preview-Role': 'manager',
+    });
+    expect(response.status).toBe(403);
+    expect((await request('/bootstrap', undefined, cookie)).status).toBe(200);
   });
 });

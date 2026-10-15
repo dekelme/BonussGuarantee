@@ -1,0 +1,82 @@
+.role-preview-settings {
+  background: #edf8ef;
+  border: 1px solid #a4cfaf;
+  border-inline-start: 4px solid #43865b;
+  border-radius: 6px;
+  padding: 20px;
+  margin-bottom: 24px;
+  color: #28583a;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.role-preview-settings h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+.role-preview-settings p {
+  margin: 0;
+  max-width: 680px;
+}
+.role-preview-settings label {
+  min-width: 230px;
+}
+.role-preview-settings small {
+  flex-basis: 100%;
+}
+.role-preview-banner {
+  position: fixed;
+  top: 0;
+  inset-inline: 0;
+  z-index: 2000;
+  background: #edf8ef;
+  color: #28583a;
+  border-bottom: 1px solid #a4cfaf;
+  padding: 8px 24px;
+  height: 56px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.role-preview-banner > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.role-preview-banner > button {
+  flex-shrink: 0;
+}
+.role-preview-shell {
+  display: contents;
+}
+.role-preview-shell.is-previewing {
+  display: block;
+  padding-top: 56px;
+}
+.role-preview-shell.is-previewing .workbench,
+.role-preview-shell.is-previewing .work-paper {
+  min-height: calc(100vh - 144px);
+}
+.role-preview-shell.is-previewing .work-rail {
+  height: calc(100vh - 190px);
+}
+@media (max-width: 800px) {
+  .role-preview-shell.is-previewing .workbench,
+  .role-preview-shell.is-previewing .work-paper {
+    min-height: calc(100vh - 56px);
+  }
+  .role-preview-shell.is-previewing .work-rail {
+    top: 56px;
+    height: calc(100vh - 56px);
+  }
+  .role-preview-banner {
+    padding-inline: 12px;
+    font-size: 12px;
+  }
+}
+.role-preview-workspace {
+  display: contents;
+}

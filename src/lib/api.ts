@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react';
+import { rolePreviewHeaders, clearPreviewSelection } from '../features/role-preview/state';
 export async function api<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method: body === undefined ? 'GET' : 'POST',
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    headers: {
+      ...rolePreviewHeaders(path),
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data: unknown = await response.json();
+  if (response.status === 401 || (path === '/auth/logout' && response.ok)) clearPreviewSelection();
   if (response.status === 401 && !path.startsWith('/auth/'))
     window.dispatchEvent(new Event('session-expired'));
   if (!response.ok)

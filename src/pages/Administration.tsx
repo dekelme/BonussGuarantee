@@ -5,6 +5,7 @@ import { roleLabels, type Bootstrap, type User } from '../../shared/domain';
 import { api, useApi } from '../lib/api';
 import { Modal, ErrorBox, Loading } from '../components/ui';
 import { SecurityLog, Numbering } from './SystemRegisters';
+import { RolePreviewSettings } from '../features/role-preview/RolePreview';
 type Account = User & {
   active: number;
   lastSeenAt: string;
@@ -38,6 +39,7 @@ export function Administration({
           <h1>ניהול המערכת</h1>
         </div>
       </div>
+      <RolePreviewSettings />
       <div className="tabs">
         {admin && (
           <button
