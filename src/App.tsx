@@ -7,7 +7,10 @@ import {
   Layers3,
   Building2,
   Landmark,
-  ChartNoAxesCombined,
+  ClipboardCheck,
+  HandCoins,
+  FileChartColumn,
+  TrendingUp,
   Bell,
   History,
   Settings2,
@@ -36,14 +39,14 @@ import { EntityForm, type EntityKind } from './features/EntityForm';
 const navigation = [
   { id: 'dashboard', label: 'סקירת תיק', icon: LayoutDashboard },
   { id: 'guarantees', label: 'ערבויות', icon: ShieldCheck },
-  { id: 'reviews', label: 'תור אישורים', icon: ShieldCheck },
+  { id: 'reviews', label: 'תור אישורים', icon: ClipboardCheck },
   { id: 'facilities', label: 'מסגרות', icon: Layers3 },
   { id: 'companies', label: 'חברות וקבוצות', icon: Building2 },
-  { id: 'beneficiaries', label: 'מוטבים', icon: Landmark },
+  { id: 'beneficiaries', label: 'מוטבים', icon: HandCoins },
   { id: 'fronters', label: 'פרונטרים', icon: Landmark },
   { id: 'agents', label: 'סוכנים ועמלות', icon: UsersRound },
-  { id: 'reports', label: 'דוחות', icon: ChartNoAxesCombined },
-  { id: 'indices', label: 'מדדי מחירים', icon: ChartNoAxesCombined },
+  { id: 'reports', label: 'דוחות', icon: FileChartColumn },
+  { id: 'indices', label: 'מדדי מחירים', icon: TrendingUp },
   { id: 'alerts', label: 'התראות', icon: Bell },
   { id: 'audit', label: 'יומן ביקורת', icon: History },
   { id: 'settings', label: 'הגדרות', icon: Settings2 },
@@ -151,7 +154,7 @@ export default function App() {
                 className={page === n.id ? 'selected' : ''}
                 onClick={() => navigate(n.id)}
               >
-                <n.icon size={14} />
+                <n.icon size={18} />
                 <span>{n.label}</span>
                 {n.id === 'alerts' && !!p?.alerts.length && <i>{p.alerts.length}</i>}
               </button>

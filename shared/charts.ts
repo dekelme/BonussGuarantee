@@ -12,3 +12,7 @@ export function runoffScale(data: Portfolio['runoff']) {
     identical: data.length > 0 && data.every((d) => d.principal === d.exposure),
   };
 }
+export function runoffPoints(data: Portfolio['runoff'], mode: RunoffMode) {
+  const scale = Math.max(runoffScale(data).max, 1);
+  return data.map((point, index) => ({ x: 50 + index * 68, y: 125 - (point[mode] / scale) * 95 }));
+}

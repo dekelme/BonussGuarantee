@@ -189,9 +189,12 @@ body {
   padding: 0 6px;
   min-height: 0;
   line-height: 1.25;
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
   border-radius: 2px;
+}
+.work-rail nav svg {
+  flex-shrink: 0;
 }
 .work-rail nav button:hover,
 .work-rail nav button.selected {
@@ -222,7 +225,7 @@ body {
 }
 .rail-footer small {
   width: 100%;
-  font-size: 9px;
+  font-size: 10px;
   direction: ltr;
   text-align: right;
   color: #376571;
@@ -384,18 +387,18 @@ body {
   gap: 12px;
 }
 .page-heading h1 {
-  font-size: 19px;
+  font-size: 21px;
   font-weight: 500;
   letter-spacing: 0;
 }
 .page-heading p {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   margin-top: 4px;
 }
 .button {
   border-radius: 3px;
-  font-size: 11px;
+  font-size: 12px;
   min-height: 32px;
   padding: 7px 11px;
   box-shadow: none;
@@ -421,10 +424,10 @@ body {
   padding: 17px 0;
 }
 .section-head h2 {
-  font-size: 14px;
+  font-size: 16px;
 }
 .section-head p {
-  font-size: 11px;
+  font-size: 12px;
 }
 .filter-toolbar {
   padding: 12px 0;
@@ -438,7 +441,7 @@ body {
 }
 .filter-toolbar select,
 .search-field input {
-  font-size: 11px;
+  font-size: 12px;
 }
 .search-field {
   background: #fafbfb;
@@ -455,10 +458,10 @@ body {
   border-top: 1px solid var(--border);
 }
 table {
-  font-size: 12px;
+  font-size: 13px;
 }
 th {
-  font-size: 11px;
+  font-size: 12px;
   color: #627177;
   background: #fff;
   padding: 13px 10px;
@@ -471,12 +474,12 @@ td {
 }
 td small,
 .row-link span {
-  font-size: 10px;
+  font-size: 11px;
   color: #7a858b;
   max-width: 155px;
 }
 .row-link {
-  font-size: 12px;
+  font-size: 13px;
   color: #665563;
 }
 .guarantee-table tbody {
@@ -494,7 +497,7 @@ td small,
 .badge {
   background: transparent !important;
   padding: 0;
-  font-size: 10px;
+  font-size: 11px;
   color: #536c60;
 }
 .badge i {
@@ -526,7 +529,7 @@ td small,
   background: #d799ad;
 }
 .progress-caption {
-  font-size: 9px;
+  font-size: 10px;
   color: #756870;
   gap: 7px;
 }
@@ -547,7 +550,7 @@ td small,
   padding: 16px 10px;
 }
 .portfolio-ledger dt {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .portfolio-ledger dd {
@@ -776,7 +779,7 @@ td small,
     font-size: 10px;
   }
   .work-rail nav button {
-    font-size: 11px;
+    font-size: 12px;
   }
 }
 @media (min-width: 801px) and (max-height: 760px) {
@@ -794,7 +797,7 @@ td small,
     grid-auto-rows: minmax(20px, 1fr);
   }
   .work-rail nav button {
-    font-size: 11px;
+    font-size: 12px;
   }
 }
 @media (max-width: 800px) {

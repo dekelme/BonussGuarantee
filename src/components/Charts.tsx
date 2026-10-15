@@ -2,22 +2,29 @@ import { useQueryState } from '../lib/query-state';
 import { useId } from 'react';
 import { guaranteeTypes, type Portfolio } from '../../shared/domain';
 import { money } from '../lib/format';
-import { runoffScale, runoffLabels, type RunoffMode } from '../../shared/charts';
+import { runoffScale, runoffPoints, runoffLabels, type RunoffMode } from '../../shared/charts';
 export function RunoffChart({ data }: { data: Portfolio['runoff'] }) {
   const gradientId = useId();
   const [mode, setMode] = useQueryState<RunoffMode>('chart.mode', 'principal', [
     'principal',
     'exposure',
   ]);
+  const [quarter, setQuarter] = useQueryState('chart.quarter', 0);
   const { max, identical } = runoffScale(data);
-  const scale = Math.max(max, 1);
-  const coords = data.map((d, i) => `${50 + i * 68},${125 - (d[mode] / scale) * 95}`);
-  const path = coords.join(' ');
+  const points = runoffPoints(data, mode);
+  const path = points.map(({ x, y }) => `${x},${y}`).join(' ');
+  const otherMode = mode === 'principal' ? 'exposure' : 'principal';
+  const reference = runoffPoints(data, otherMode)
+    .map(({ x, y }) => `${x},${y}`)
+    .join(' ');
+  const color = mode === 'principal' ? '#329eb4' : '#c77593';
+  const selectedIndex = Math.max(0, Math.min(data.length - 1, Math.trunc(quarter)));
+  const selected = data[selectedIndex];
   return (
     <>
       <div className="chart-legend">
         <span>
-          <i className="legend-dot" /> {runoffLabels[mode]}
+          <i className="legend-dot" style={{ background: color }} /> {runoffLabels[mode]}
         </span>
         <div className="segmented">
           <button
@@ -38,57 +45,110 @@ export function RunoffChart({ data }: { data: Portfolio['runoff'] }) {
           </button>
         </div>
       </div>
+      {selected && (
+        <div className="runoff-summary" aria-live="polite">
+          <label>
+            רבעון{' '}
+            <select
+              aria-label="רבעון בגרף החשיפה"
+              value={selectedIndex}
+              onChange={(e) => setQuarter(Number(e.target.value))}
+            >
+              {data.map((d, i) => (
+                <option value={i} key={d.label}>
+                  {d.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span>
+            {mode === 'principal' ? 'קרן' : 'משוערך'}: <strong>{money(selected[mode])}</strong>
+          </span>
+          <span>
+            הפרש הצמדה: <strong>{money(selected.exposure - selected.principal)}</strong>
+          </span>
+        </div>
+      )}
+      {identical && (
+        <p className="runoff-equality" role="status">
+          אין הפרש הצמדה בנתונים הנוכחיים — הקרן והמשוערך זהים, ולכן הקווים חופפים.
+        </p>
+      )}
       <svg
         viewBox="0 0 580 166"
         className="runoff-chart"
-        role="img"
+        role="group"
         aria-label={`${runoffLabels[mode]} — שמונה רבעונים`}
       >
         <defs>
           <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor="#69c6d4" stopOpacity=".24" />
-            <stop offset="100%" stopColor="#69c6d4" stopOpacity=".01" />
+            <stop offset="0%" stopColor={color} stopOpacity=".24" />
+            <stop offset="100%" stopColor={color} stopOpacity=".01" />
           </linearGradient>
         </defs>
         {[30, 62, 94, 126].map((y) => (
           <line key={y} x1="40" y1={y} x2="540" y2={y} stroke="#e9eef0" strokeDasharray="3 5" />
         ))}
         <polygon points={`50,126 ${path} 526,126`} fill={`url(#${gradientId})`} />
+        {!identical && (
+          <polyline
+            points={reference}
+            fill="none"
+            stroke="#a8b5bd"
+            strokeWidth="1.5"
+            strokeDasharray="4 4"
+          >
+            <title>{runoffLabels[otherMode]} — קו השוואה</title>
+          </polyline>
+        )}
         <polyline
           points={path}
           fill="none"
-          stroke="#49afc2"
+          stroke={color}
           strokeWidth="2.5"
           strokeLinejoin="round"
         />
         {data.map((d, i) => (
-          <g key={d.label}>
+          <g
+            key={d.label}
+            role="button"
+            tabIndex={0}
+            aria-label={`${d.label}: קרן ${money(d.principal)}, משוערך ${money(d.exposure)}`}
+            aria-pressed={selectedIndex === i}
+            onClick={() => setQuarter(i)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                setQuarter(i);
+              }
+            }}
+            className="runoff-point"
+          >
+            <rect x={points[i].x - 30} y="20" width="60" height="140" fill="transparent" />
             <circle
-              cx={50 + i * 68}
-              cy={125 - (d[mode] / scale) * 95}
-              r="4"
+              cx={points[i].x}
+              cy={points[i].y}
+              r={selectedIndex === i ? 5 : 4}
               fill="white"
-              stroke="#49afc2"
+              stroke={color}
               strokeWidth="2"
             >
               <title>
                 {d.label}: {money(d[mode])}
               </title>
             </circle>
-            <text x={50 + i * 68} y="151" textAnchor="middle" fill="#7e8c99" fontSize="10">
+            <text x={50 + i * 68} y="151" textAnchor="middle" fill="#6b7b88" fontSize="13">
               {d.label}
             </text>
           </g>
         ))}
-        <text x="40" y="16" fill="#7e8c99" fontSize="11">
+        <text x="40" y="16" fill="#6b7b88" fontSize="12">
           {money(max, true)}
         </text>
       </svg>
-      {identical && (
-        <p className="form-note" role="status">
-          הקרן והסכום המשוערך זהים בנתונים הנוכחיים, ולכן שני המצבים מציגים אותה עקומה.
-        </p>
-      )}
+      <p className="runoff-note">
+        לחצו על נקודה לפירוט הרבעון. השערוך לפי המדדים השמורים, ללא הנחת עליית מדד עתידית.
+      </p>
     </>
   );
 }
