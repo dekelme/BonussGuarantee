@@ -115,17 +115,22 @@ body {
   min-height: 100vh;
 }
 .workbench {
+  --workspace-margin: 44px;
   direction: rtl;
   max-width: 1800px;
-  margin: 44px auto;
+  margin: var(--workspace-margin) auto;
   position: relative;
   padding-block: 0;
-  padding-inline: 160px 34px;
-  min-height: calc(100vh - 88px);
+  padding-inline: 176px 34px;
+  min-height: calc(
+    100dvh - var(--workspace-top-inset, 0px) - var(--workspace-margin) - var(--workspace-margin)
+  );
 }
 .work-paper {
   background: #f6f7f6;
-  min-height: calc(100vh - 88px);
+  min-height: calc(
+    100dvh - var(--workspace-top-inset, 0px) - var(--workspace-margin) - var(--workspace-margin)
+  );
   padding-block: 30px;
   padding-inline: 64px 28px;
   border-radius: 4px;
@@ -137,15 +142,19 @@ body {
   inset-inline-start: 34px;
   top: 23px;
   bottom: 23px;
-  width: 158px;
-  height: calc(100vh - 134px);
+  width: 174px;
+  height: calc(
+    100dvh - var(--workspace-top-inset, 0px) - var(--workspace-margin) - var(--workspace-margin) -
+      46px
+  );
   min-height: 0;
   background: #a9d9e3;
   color: #254f5a;
   border-radius: 4px;
-  padding: 24px 15px;
+  padding: 18px 14px;
   display: flex;
   flex-direction: column;
+  gap: 12px;
   box-shadow: -14px 0 0 #35575b17;
   direction: rtl;
 }
@@ -154,7 +163,8 @@ body {
   font-size: 29px;
   font-weight: 700;
   letter-spacing: -1px;
-  margin-bottom: 24px;
+  margin-bottom: 0;
+  flex-shrink: 0;
   color: #194b58;
 }
 .rail-brand span {
@@ -163,15 +173,23 @@ body {
 }
 .work-rail nav {
   display: grid;
-  gap: 1px;
+  grid-auto-rows: minmax(22px, 1fr);
+  flex: 1;
+  min-height: 0;
+  max-height: 468px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  gap: 2px;
 }
 .work-rail nav button {
   display: flex;
   align-items: center;
   gap: 8px;
   text-align: right;
-  padding: 7px 5px;
-  font-size: 11px;
+  padding: 0 6px;
+  min-height: 0;
+  line-height: 1.25;
+  font-size: 12px;
   white-space: nowrap;
   border-radius: 2px;
 }
@@ -190,9 +208,10 @@ body {
 }
 .rail-footer {
   margin-top: auto;
-  padding-top: 12px;
+  flex-shrink: 0;
+  padding-top: 4px;
   display: grid;
-  gap: 8px;
+  gap: 6px;
   font-size: 12px;
 }
 .rail-footer button {
@@ -708,12 +727,12 @@ td small,
 }
 @media (min-width: 1500px) {
   .workbench {
-    margin: 60px auto;
-    padding-inline: 190px 60px;
+    --workspace-margin: 60px;
+    padding-inline: 205px 60px;
   }
   .work-rail {
     inset-inline-start: 60px;
-    width: 165px;
+    width: 180px;
   }
   .work-paper {
     padding-inline-start: 62px;
@@ -725,13 +744,13 @@ td small,
 @media (max-width: 1150px) {
   .workbench {
     padding-block: 0;
-    padding-inline: 128px 18px;
-    margin: 25px auto;
+    padding-inline: 142px 18px;
+    --workspace-margin: 25px;
   }
   .work-rail {
     inset-inline-start: 18px;
-    width: 134px;
-    padding: 23px 10px;
+    width: 148px;
+    padding: 18px 10px;
   }
   .work-paper {
     padding-block: 25px;
@@ -760,27 +779,46 @@ td small,
     font-size: 11px;
   }
 }
+@media (min-width: 801px) and (max-height: 760px) {
+  .workbench {
+    --workspace-margin: 20px;
+  }
+  .work-rail {
+    padding-block: 12px;
+    gap: 8px;
+  }
+  .rail-brand {
+    font-size: 26px;
+  }
+  .work-rail nav {
+    grid-auto-rows: minmax(20px, 1fr);
+  }
+  .work-rail nav button {
+    font-size: 11px;
+  }
+}
 @media (max-width: 800px) {
   .index-component {
     grid-template-columns: 1fr;
   }
   .workbench {
+    --workspace-margin: 0px;
     padding: 0;
     margin: 0;
-    min-height: 100vh;
+    min-height: calc(100dvh - var(--workspace-top-inset, 0px));
   }
   .work-paper {
     padding: 20px 14px;
-    min-height: 100vh;
+    min-height: calc(100dvh - var(--workspace-top-inset, 0px));
     border-radius: 0;
   }
   .work-rail {
     position: fixed;
-    top: 0;
+    top: var(--workspace-top-inset, 0px);
     inset-inline-start: 0;
     bottom: 0;
     width: 190px;
-    height: 100vh;
+    height: calc(100dvh - var(--workspace-top-inset, 0px));
     min-height: 0;
     visibility: hidden;
     transform: translateX(110%);
@@ -882,7 +920,7 @@ td small,
   }
   .work-rail nav button {
     font-size: 13px;
-    padding: 10px;
+    padding: 0 8px;
   }
   .work-title {
     direction: rtl;

@@ -42,14 +42,11 @@ export function RolePreviewSettings() {
   return (
     <section className="role-preview-settings" aria-labelledby="role-preview-title">
       <div>
-        <h2 id="role-preview-title">תצוגת תפקידים — כלי זמני למנהל מערכת</h2>
-        <p>
-          בחרו תפקיד כדי לראות את המסכים והכפתורים הזמינים לו. זו תצוגה בלבד, ללא שמירת שינויים וללא
-          כניסה לחשבון של עובד אחר.
-        </p>
+        <h2 id="role-preview-title">תצוגת תפקידים</h2>
+        <p>כלי זמני למנהל מערכת: הצגת המסכים והכפתורים לפי תפקיד, ללא שמירת שינויים.</p>
       </div>
       <label>
-        הצגת המערכת בתפקיד
+        תפקיד לתצוגה
         <select
           value={preview.role ?? 'admin'}
           onChange={(event) =>
@@ -64,14 +61,8 @@ export function RolePreviewSettings() {
           ))}
         </select>
       </label>
-      {preview.role && (
-        <button className="button" onClick={() => preview.change()}>
-          חזרה למנהל מערכת
-        </button>
-      )}
       <small>
-        הנתונים נשארים של החשבון הנוכחי. תפקיד מאשר מוצג ללא הרשאות חיתום ומשפט ייעודיות. התצוגה
-        נשמרת גם ברענון; לחזרה לחשבון שלך השתמשו בפס הירוק בראש המסך.
+        התצוגה נשמרת ברענון. חזרה לחשבון דרך הפס הירוק. מאשר מוצג ללא הרשאות חיתום ומשפט ייעודיות.
       </small>
     </section>
   );
