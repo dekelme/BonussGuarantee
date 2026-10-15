@@ -1,10 +1,15 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
-import { roleLabels, type User } from '../../../shared/domain';
-import { isPreviewRole, previewRoles, type PreviewRole } from '../../../shared/role-preview';
+import { roleLabels, type Role, type User } from '../../../shared/domain';
+import {
+  canPreviewRoles,
+  isPreviewRole,
+  previewRoles,
+  type PreviewRole,
+} from '../../../shared/role-preview';
 import { restorePreviewSelection, savePreviewSelection } from './state';
 import './role-preview.css';
 
-type Preview = { role?: PreviewRole; change: (role?: PreviewRole) => void };
+type Preview = { role?: PreviewRole; originalRole: Role; change: (role?: PreviewRole) => void };
 const Context = createContext<Preview | undefined>(undefined);
 
 export function RolePreviewWorkspace({ user, children }: { user: User; children: ReactNode }) {
@@ -13,9 +18,9 @@ export function RolePreviewWorkspace({ user, children }: { user: User; children:
     savePreviewSelection(next, user.id);
     setRole(next);
   }
-  if (user.role !== 'admin') return children;
+  if (!canPreviewRoles(user.role)) return children;
   return (
-    <Context.Provider value={{ role, change }}>
+    <Context.Provider value={{ role, originalRole: user.role, change }}>
       <div className={role ? 'role-preview-shell is-previewing' : 'role-preview-shell'}>
         {role && (
           <aside className="role-preview-banner" aria-label="תצוגת תפקיד פעילה" dir="rtl">
@@ -43,22 +48,24 @@ export function RolePreviewSettings() {
     <section className="role-preview-settings" aria-labelledby="role-preview-title">
       <div>
         <h2 id="role-preview-title">תצוגת תפקידים</h2>
-        <p>כלי זמני למנהל מערכת: הצגת המסכים והכפתורים לפי תפקיד, ללא שמירת שינויים.</p>
+        <p>כלי זמני למנהלים: הצגת המסכים והכפתורים לפי תפקיד, ללא שמירת שינויים.</p>
       </div>
       <label>
         תפקיד לתצוגה
         <select
-          value={preview.role ?? 'admin'}
+          value={preview.role ?? 'real-account'}
           onChange={(event) =>
             preview.change(isPreviewRole(event.target.value) ? event.target.value : undefined)
           }
         >
-          <option value="admin">מנהל מערכת — תצוגה רגילה</option>
-          {previewRoles.map((role) => (
-            <option key={role} value={role}>
-              {roleLabels[role]}
-            </option>
-          ))}
+          <option value="real-account">{roleLabels[preview.originalRole]} — תצוגה רגילה</option>
+          {previewRoles
+            .filter((role) => role !== preview.originalRole)
+            .map((role) => (
+              <option key={role} value={role}>
+                {roleLabels[role]}
+              </option>
+            ))}
         </select>
       </label>
       <small>

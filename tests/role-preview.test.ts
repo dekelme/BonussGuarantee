@@ -33,11 +33,28 @@ describe('temporary role preview', () => {
       expect(applyRolePreview(admin, undefined, 'GET', '/api/bootstrap')).toBe(admin);
     },
   );
-  it.each(previewRoles)('rejects preview requests from real %s users', (role) => {
-    expect(() => applyRolePreview({ ...admin, role }, 'manager', 'GET', '/api/bootstrap')).toThrow(
-      'מנהל מערכת בלבד',
-    );
-  });
+  it.each(['viewer', 'operator', 'approver'] as const)(
+    'rejects preview requests from real %s users',
+    (role) => {
+      expect(() =>
+        applyRolePreview({ ...admin, role }, 'manager', 'GET', '/api/bootstrap'),
+      ).toThrow('למנהל ולמנהל מערכת בלבד');
+    },
+  );
+  it.each(previewRoles)(
+    'allows managers to preview %s without granting system administration',
+    (role) => {
+      const manager = { ...admin, role: 'manager' as const };
+      expect(applyRolePreview(manager, role, 'GET', '/api/bootstrap').role).toBe(role);
+      expect(() => applyRolePreview(manager, 'admin', 'GET', '/api/bootstrap')).toThrow(
+        'אינו תקין',
+      );
+      expect(() => applyRolePreview(manager, role, 'POST', '/api/companies')).toThrow(
+        'מצב תצוגה בלבד',
+      );
+      expect(applyRolePreview(manager, role, 'GET', '/api/auth/session').role).toBe('manager');
+    },
+  );
   it('rejects unknown roles and every business mutation while preserving logout and real session identity', () => {
     expect(() => applyRolePreview(admin, 'admin', 'GET', '/api/bootstrap')).toThrow('אינו תקין');
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -77,6 +94,10 @@ describe('temporary role preview', () => {
     expect(rolePreviewHeaders('/bootstrap')).toEqual({ [ROLE_PREVIEW_HEADER]: 'viewer' });
     expect(restorePreviewSelection({ ...admin, id: 'another-admin' }, storage)).toBeUndefined();
     expect(values.size).toBe(0);
+    const manager = { ...admin, role: 'manager' as const };
+    savePreviewSelection('viewer', manager.id, storage);
+    expect(restorePreviewSelection(manager, storage)).toBe('viewer');
+    clearPreviewSelection(storage);
     savePreviewSelection('manager', admin.id, storage);
     expect(restorePreviewSelection({ ...admin, role: 'operator' }, storage)).toBeUndefined();
     savePreviewSelection('operator', admin.id, storage);

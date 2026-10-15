@@ -1,4 +1,9 @@
-import { ROLE_PREVIEW_HEADER, isPreviewRole, type PreviewRole } from '../../../shared/role-preview';
+import {
+  ROLE_PREVIEW_HEADER,
+  canPreviewRoles,
+  isPreviewRole,
+  type PreviewRole,
+} from '../../../shared/role-preview';
 import type { User } from '../../../shared/domain';
 
 const STORAGE_KEY = 'bonuss.temporary-role-preview';
@@ -10,7 +15,7 @@ function browserStorage(): PreviewStorage | undefined {
     return undefined;
   }
 }
-// Session storage preserves refreshes in this tab, scoped to the real administrator.
+// Session storage preserves refreshes in this tab, scoped to the real account.
 let currentRole: PreviewRole | undefined;
 export function setPreviewRole(role: PreviewRole | undefined) {
   currentRole = role;
@@ -43,7 +48,7 @@ export function restorePreviewSelection(
   try {
     const saved = JSON.parse(storage?.getItem(STORAGE_KEY) ?? 'null');
     if (
-      user.role === 'admin' &&
+      canPreviewRoles(user.role) &&
       saved?.userId === user.id &&
       typeof saved.role === 'string' &&
       isPreviewRole(saved.role)

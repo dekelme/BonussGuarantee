@@ -3402,6 +3402,32 @@ describe('Manager-only Excel exports', () => {
 });
 
 describe('admin role preview API', () => {
+  it('allows manager preview, preserves the actual manager identity and prevents admin access', async () => {
+    const cookie = await login('manager');
+    const headers = { 'X-Bonuss-Preview-Role': 'viewer' };
+    const previewRequest = (path: string, body?: unknown) =>
+      request(path, body, cookie, 'http://localhost', headers);
+    expect(
+      ((await (await previewRequest('/bootstrap')).json()) as { user: { role: string } }).user.role,
+    ).toBe('viewer');
+    expect((await previewRequest('/audit')).status).toBe(403);
+    expect((await previewRequest('/users')).status).toBe(403);
+    expect((await previewRequest('/companies', { name: 'Never created' })).status).toBe(403);
+    expect(
+      ((await (await previewRequest('/auth/session')).json()) as { user: { role: string } }).user
+        .role,
+    ).toBe('manager');
+    expect(
+      (
+        await request('/bootstrap', undefined, cookie, 'http://localhost', {
+          'X-Bonuss-Preview-Role': 'admin',
+        })
+      ).status,
+    ).toBe(400);
+    expect((await request('/users', undefined, cookie)).status).toBe(403);
+    expect((await request('/audit', undefined, cookie)).status).toBe(200);
+    expect(db.prepare("SELECT role FROM users WHERE id='manager'").get()?.role).toBe('manager');
+  });
   it('enforces simulated permissions, blocks writes and restores the real administrator', async () => {
     const cookie = await login('admin');
     const headers = { 'X-Bonuss-Preview-Role': 'viewer' };
