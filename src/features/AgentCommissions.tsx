@@ -1,3 +1,4 @@
+import { ResourceReference } from '../components/ResourceReference';
 import { useState, type FormEvent } from 'react';
 import type { Agent, CommissionEntry, Referral } from '../../shared/agents';
 import { commissionAmount, quarterDueOn } from '../../shared/agents';
@@ -198,9 +199,9 @@ export function GuaranteeAgent({
             {r.status === 'pending' ? 'ממתין לאישור' : r.status === 'approved' ? 'מאושר' : 'נדחה'}
           </p>
           {r.renewalUntil && <p>הנפקת חידוש לפני {date(r.renewalUntil)}</p>}
-          <a href={r.terms.agreementUrl} target="_blank" rel="noreferrer">
+          <ResourceReference reference={r.terms.agreementUrl}>
             הסכם שעליו מבוסס השיוך
-          </a>
+          </ResourceReference>
           <p>
             הסכמת לקוח: {r.consentReference} · הכרה בהפניה: {r.recognitionReference}
           </p>
@@ -529,11 +530,11 @@ function PaymentForm({
         <Field label="אסמכתת תשלום / קיזוז *">
           <input name="paymentReference" required minLength={3} />
         </Field>
-        <Field label="קישור HTTPS לחשבונית מס / זיכוי *">
-          <input name="invoiceUrl" type="url" required />
+        <Field label="קישור או נתיב רשת לחשבונית מס / זיכוי *">
+          <input name="invoiceUrl" type="text" dir="ltr" required />
         </Field>
-        <Field label="קישור HTTPS לאישורי ניהול ספרים וניכוי מס תקפים *">
-          <input name="taxCertificateUrl" type="url" required />
+        <Field label="קישור או נתיב רשת לאישורי ניהול ספרים וניכוי מס תקפים *">
+          <input name="taxCertificateUrl" type="text" dir="ltr" required />
         </Field>
         <Field label="הערת בדיקה *">
           <textarea name="reason" required minLength={3} />

@@ -18,10 +18,18 @@ settings.get('/numbering', async (c) => {
 settings.post('/numbering', async (c) => {
   const input = z
     .object({
-      prefixes: z.record(
-        z.enum(Object.keys(guaranteeTypes) as [string, ...string[]]),
-        z.string().regex(/^[A-Za-z0-9א-ת]{1,12}$/),
-      ),
+      prefixes: z
+        .partialRecord(
+          z.enum(Object.keys(guaranteeTypes) as [string, ...string[]]),
+          z.string().regex(/^[A-Za-z0-9א-ת]{1,12}$/),
+        )
+        .refine(
+          (prefixes) =>
+            Object.keys(guaranteeTypes)
+              .filter((type) => type !== 'other')
+              .every((type) => prefixes[type]),
+          'נדרשת קידומת לכל סוג קיים',
+        ),
       digits: z.number().int().min(3).max(12),
       version: z.number().int().positive(),
       reason: z.string().min(3).max(2000),

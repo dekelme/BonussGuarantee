@@ -19,6 +19,9 @@ export function PricingRules({
   const [rules, setRules] = useState<PricingRule[]>(f.pricingRules ?? []),
     [basis, setBasis] = useState(f.pricingBasis ?? 360),
     [tiers, setTiers] = useState<DocumentFeeTier[]>(f.documentFeeTiers ?? []),
+    [maxDocumentFee, setMaxDocumentFee] = useState<string>(
+      f.maxDocumentFeeMinor == null ? '' : String(f.maxDocumentFeeMinor / 100),
+    ),
     [timing, setTiming] = useState(f.utilizationTiming ?? 'after'),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
@@ -36,6 +39,8 @@ export function PricingRules({
         basis,
         utilizationTiming: timing,
         documentFeeTiers: tiers,
+        maxDocumentFeeMinor:
+          maxDocumentFee.trim() === '' ? null : Math.round(Number(maxDocumentFee) * 100),
         reason,
       });
       onSaved();
@@ -205,6 +210,16 @@ export function PricingRules({
               הוספת כלל
             </button>
             <h3>מדרגות עמלת מסמכים</h3>
+            <label>
+              עמלת מסמכים מרבית בש״ח (רשות)
+              <MoneyInput
+                value={maxDocumentFee === '' ? undefined : Number(maxDocumentFee)}
+                onRawChange={setMaxDocumentFee}
+                showZero
+                placeholder="ללא תקרה"
+              />
+              <small>השאירו ריק אם לא הוסכמה תקרה. המינימום אינו יכול לעלות על התקרה.</small>
+            </label>
             <p className="form-note">
               השיעור של המדרגה חל על מלוא סכום הערבות. ללא מדרגות חלה עמלת המסמכים הקבועה.
             </p>
@@ -283,15 +298,16 @@ export function PricingRules({
               <button
                 type="button"
                 className="button secondary"
-                onClick={() =>
+                onClick={() => {
                   setTiers([
                     { upToMinor: 30000000, rateBps: 22 },
                     { upToMinor: 100000000, rateBps: 20 },
-                    { upToMinor: null, rateBps: 18 },
-                  ])
-                }
+                    { upToMinor: null, rateBps: 15 },
+                  ]);
+                  setMaxDocumentFee('4500');
+                }}
               >
-                טעינת מדרגות 0.22% / 0.20% / 0.18%
+                טעינת דוגמה 0.22% / 0.20% / 0.15%, תקרה 4,500 ₪
               </button>
               <button type="button" className="text-button" onClick={() => setTiers([])}>
                 שימוש בעמלת מסמכים קבועה

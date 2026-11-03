@@ -1,3 +1,4 @@
+import { ResourceReference } from '../components/ResourceReference';
 import { updateView, useQueryState } from '../lib/query-state';
 import { useState, type FormEvent } from 'react';
 import type { Agent, CommissionEntry, Referral } from '../../shared/agents';
@@ -131,9 +132,9 @@ export function Agents({
                           {a.endsOn && ` עד ${date(a.endsOn)}`}
                           <small>
                             {a.agreementUrl && (
-                              <a href={a.agreementUrl} target="_blank" rel="noreferrer">
+                              <ResourceReference reference={a.agreementUrl}>
                                 פתיחת הסכם
-                              </a>
+                              </ResourceReference>
                             )}
                           </small>
                         </td>
@@ -271,7 +272,7 @@ function AgentForm({
             ['registration', 'ח.פ. / עוסק / ת.ז.', 'text', a?.registration],
             ['email', 'דואר אלקטרוני', 'email', a?.email],
             ['phone', 'טלפון', 'tel', a?.phone],
-            ['agreementUrl', 'קישור HTTPS להסכם', 'url', a?.agreementUrl],
+            ['agreementUrl', 'קישור או נתיב רשת להסכם', 'text', a?.agreementUrl],
             ['startsOn', 'תחילת הסכם', 'date', a?.startsOn ?? today()],
             ['endsOn', 'סיום הסכם (אם נקבע)', 'date', a?.endsOn],
           ].map(([name, label, type, value]) => (

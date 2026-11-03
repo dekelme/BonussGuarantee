@@ -27,6 +27,7 @@ import { trackingExport } from './tracking-export';
 import { amendments } from './amendments';
 import { applyRolePreview } from './role-preview';
 import { ROLE_PREVIEW_HEADER } from '../shared/role-preview';
+import { industrySectorRoutes } from './industry-sectors';
 const app = new Hono<AppContext>();
 app.use('/api/*', async (c, next) =>
   bodyLimit({
@@ -87,6 +88,7 @@ app.use('/api/*', async (c, next) => {
   }
 });
 app.route('/api', accounts);
+app.route('/api', industrySectorRoutes);
 app.route('/api', reviews);
 app.route('/api/facilities', facilities);
 app.route('/api', indexation);
@@ -104,14 +106,18 @@ app.route('/api', history);
 app.route('/api', issuance);
 app.route('/api', developmentReports);
 app.get('/api/bootstrap', async (c) => {
-  const [companies, beneficiaries, fronters, facilities] = await Promise.all([
+  const [companies, beneficiaries, fronters, facilities, industrySectors] = await Promise.all([
     c.env.DB.prepare('SELECT * FROM companies ORDER BY name').all<Company>(),
     c.env.DB.prepare('SELECT * FROM beneficiaries ORDER BY name').all<Beneficiary>(),
     c.env.DB.prepare('SELECT * FROM fronters ORDER BY name').all<Fronter>(),
     getFacilities(c.env.DB),
+    c.env.DB.prepare('SELECT name FROM industry_sectors WHERE active=1 ORDER BY rowid').all<{
+      name: string;
+    }>(),
   ]);
   return c.json({
     user: c.get('user'),
+    industrySectors: industrySectors.results.map((sector) => sector.name),
     demo: c.env.ENVIRONMENT === 'development' && c.env.LOCAL_DEMO === 'true',
     companies: companies.results,
     beneficiaries: beneficiaries.results,

@@ -6,6 +6,7 @@ import { datetime } from '../lib/format';
 import { Empty, ErrorBox, Field } from '../components/ui';
 import { DOCX_MIME, MAX_DOCUMENT_BYTES } from '../../shared/document-workflow';
 import { amendmentDocumentKinds } from '../../shared/amendments';
+import { ResourceReference } from '../components/ResourceReference';
 
 const kinds = [
   'טופס בקשה',
@@ -57,7 +58,7 @@ export function DocumentsPanel({
       if (mode === 'file') {
         if (!(file instanceof File) || !file.size) throw new Error('יש לבחור קובץ');
         if (file.size > MAX_DOCUMENT_BYTES)
-          throw new Error('קובץ עד 1MB; לקובץ גדול יותר יש להשתמש בקישור HTTPS');
+          throw new Error('קובץ עד 1MB; לקובץ גדול יותר ניתן להזין קישור או נתיב רשת');
         const mime = file.name.toLowerCase().endsWith('.docx')
           ? DOCX_MIME
           : file.name.toLowerCase().endsWith('.pdf')
@@ -108,7 +109,7 @@ export function DocumentsPanel({
           <div className="form-grid">
             <Field label="שמירת המסמך">
               <select value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
-                <option value="link">קישור HTTPS</option>
+                <option value="link">קישור או נתיב רשת</option>
                 <option value="file">העלאת קובץ PDF או Word עד 1MB</option>
               </select>
             </Field>
@@ -123,12 +124,12 @@ export function DocumentsPanel({
               </select>
             </Field>
             {mode === 'link' ? (
-              <Field label="קישור HTTPS למסמך">
+              <Field label="קישור או נתיב רשת למסמך">
                 <input
                   name="url"
-                  type="url"
+                  type="text"
                   dir="ltr"
-                  placeholder="https://"
+                  placeholder="https:// או נתיב רשת מלא"
                   required
                   maxLength={2000}
                 />
@@ -152,18 +153,18 @@ export function DocumentsPanel({
       )}
       <div className="document-list">
         {documents.map((document) => (
-          <a key={document.id} href={document.url} target="_blank" rel="noopener noreferrer">
+          <ResourceReference key={document.id} reference={document.url} className="document-entry">
             <FileText size={24} />
-            <div>
+            <span>
               <strong>{document.name}</strong>
               <small>
                 {document.kind} · גרסה {document.version} · {document.actor} ·{' '}
                 {datetime(document.createdAt)}
               </small>
-              {document.notes && <p>{document.notes}</p>}
-            </div>
+              {document.notes && <small>{document.notes}</small>}
+            </span>
             <ExternalLink size={16} />
-          </a>
+          </ResourceReference>
         ))}
       </div>
       {!documents.length && !open && <Empty text="עדיין אין מסמכים מקושרים" />}

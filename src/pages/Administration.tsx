@@ -1,11 +1,12 @@
 import { useQueryState } from '../lib/query-state';
 import { useState, type FormEvent } from 'react';
 import { Plus, Pencil, KeyRound, Trash2 } from 'lucide-react';
-import { roleLabels, type Bootstrap, type User } from '../../shared/domain';
+import { can, roleLabels, type Bootstrap, type User } from '../../shared/domain';
 import { api, useApi } from '../lib/api';
 import { Modal, ErrorBox, Loading } from '../components/ui';
 import { SecurityLog, Numbering } from './SystemRegisters';
 import { RolePreviewSettings } from '../features/role-preview/RolePreview';
+import { IndustrySectors } from '../features/IndustrySectors';
 type Account = User & {
   active: number;
   lastSeenAt: string;
@@ -29,6 +30,7 @@ export function Administration({
       'password',
       'security',
       'numbering',
+      'sectors',
     ]);
   const admin = bootstrap.user.role === 'admin';
   return (
@@ -41,6 +43,11 @@ export function Administration({
       </div>
       <RolePreviewSettings />
       <div className="tabs">
+        {can(bootstrap.user.role, 'sensitive') && (
+          <button className={tab === 'sectors' ? 'active' : ''} onClick={() => setTab('sectors')}>
+            ענפי משק
+          </button>
+        )}
         {admin && (
           <button
             className={tab === 'numbering' ? 'active' : ''}
@@ -66,7 +73,9 @@ export function Administration({
           הסיסמה שלי
         </button>
       </div>
-      {tab === 'numbering' && admin ? (
+      {tab === 'sectors' && can(bootstrap.user.role, 'sensitive') ? (
+        <IndustrySectors onChanged={onChanged} />
+      ) : tab === 'numbering' && admin ? (
         <Numbering />
       ) : tab === 'security' && admin ? (
         <SecurityLog />

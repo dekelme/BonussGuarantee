@@ -1,3 +1,4 @@
+import { ResourceReference } from '../components/ResourceReference';
 import { facilityStatuses, effectiveFacilityStatus } from '../../shared/facility-status';
 import { useQueryState } from '../lib/query-state';
 import { DocumentsPanel } from './DocumentsPanel';
@@ -279,9 +280,7 @@ export function FacilityDetail({
                           <td>{date(x.expiresOn)}</td>
                           <td>
                             {x.url && (
-                              <a href={x.url} target="_blank" rel="noreferrer">
-                                מסמך בטוחה ↗
-                              </a>
+                              <ResourceReference reference={x.url}>מסמך בטוחה ↗</ResourceReference>
                             )}
                           </td>
                         </tr>
@@ -316,9 +315,9 @@ export function FacilityDetail({
                             {x.approver}
                             {x.url && (
                               <small>
-                                <a href={x.url} target="_blank" rel="noreferrer">
+                                <ResourceReference reference={x.url}>
                                   מסמך אישור ↗
-                                </a>
+                                </ResourceReference>
                               </small>
                             )}
                           </td>
@@ -578,14 +577,22 @@ function RecordForm({
                 <input
                   name={name}
                   type={type}
+                  list={
+                    kind === 'collateral' && name === 'kind' ? 'collateral-kind-options' : undefined
+                  }
                   required={!['notes', 'restrictions'].includes(name)}
                   min="0"
                   step={type === 'number' ? '.01' : undefined}
                 />
+                {kind === 'collateral' && name === 'kind' && (
+                  <datalist id="collateral-kind-options">
+                    <option value="המחאת זכות" />
+                  </datalist>
+                )}
               </Field>
             ))}
-            <Field label="קישור HTTPS למסמך">
-              <input name="url" type="url" />
+            <Field label="קישור או נתיב רשת למסמך">
+              <input name="url" type="text" dir="ltr" />
             </Field>
             <Field label="נימוק / אסמכתה">
               <input name="reason" minLength={3} required />

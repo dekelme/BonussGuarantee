@@ -1583,7 +1583,7 @@ input:read-only {
 .document-link > svg:last-child {
   margin-right: auto;
 }
-.document-list > a {
+.document-list > .document-entry {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -1602,7 +1602,7 @@ input:read-only {
   margin-top: 4px;
   color: #9db0bc;
 }
-.document-list > a > svg:last-child {
+.document-list > .document-entry > svg:last-child {
   margin-right: auto;
 }
 .inline-form,
@@ -2132,4 +2132,18 @@ pre {
 }
 .checkbox-grid [hidden] {
   display: none !important;
+}
+.workflow-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 16px;
+  margin: 0 0 12px;
+  background: #eef8fa;
+  border: 1px solid #d2e9ee;
+  border-radius: 6px;
+}
+.workflow-summary small {
+  color: #557580;
 }

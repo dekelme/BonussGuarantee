@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { can, type User, type Guarantee } from '../../shared/domain';
 import { api, useApi } from '../lib/api';
 import { ErrorBox, Loading, Empty } from '../components/ui';
@@ -12,10 +12,87 @@ interface IndexValue {
   fetchedAt: string;
   sourceUrl: string;
 }
-interface IndicesData {
+export interface IndicesData {
   series: { code: string; name: string }[];
   values: IndexValue[];
   runs: { id: string; seriesCode: string; status: string; error: string; createdAt: string }[];
+}
+export function IndexBasePicker({
+  value,
+  indices,
+  onChange,
+}: {
+  value: string | null;
+  indices?: IndicesData;
+  onChange: (value: string | null) => void;
+}) {
+  const initial = indices?.values.find((item) => item.id === value);
+  const [series, setSeries] = useState(initial?.seriesCode ?? '');
+  const [year, setYear] = useState(initial?.period.slice(0, 4) ?? '');
+  useEffect(() => {
+    const selected = indices?.values.find((item) => item.id === value);
+    if (selected) {
+      setSeries(selected.seriesCode);
+      setYear(selected.period.slice(0, 4));
+    }
+  }, [value, indices?.values]);
+  const values = indices?.values.filter((item) => item.seriesCode === series) ?? [];
+  const years = [...new Set(values.map((item) => item.period.slice(0, 4)))];
+  return (
+    <div className="index-base-picker">
+      <label>
+        סוג המדד{' '}
+        <select
+          value={series}
+          onChange={(e) => {
+            setSeries(e.target.value);
+            setYear('');
+            onChange(null);
+          }}
+        >
+          <option value="">ללא הצמדה</option>
+          {indices?.series.map((item) => (
+            <option key={item.code} value={item.code}>
+              {item.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {series && (
+        <label>
+          שנת מדד הבסיס{' '}
+          <select
+            required
+            value={year}
+            onChange={(e) => {
+              setYear(e.target.value);
+              onChange(null);
+            }}
+          >
+            <option value="">בחירת שנה</option>
+            {years.map((item) => (
+              <option key={item}>{item}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {series && year && (
+        <label>
+          חודש וערך בסיס{' '}
+          <select required value={value ?? ''} onChange={(e) => onChange(e.target.value || null)}>
+            <option value="">בחירת חודש</option>
+            {values
+              .filter((item) => item.period.startsWith(year + '-'))
+              .map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.period.slice(5)} · {item.value} · בסיס {item.base}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
 }
 export function Indices({ user }: { user: User }) {
   const [revision, setRevision] = useState(0),
@@ -219,27 +296,13 @@ export function GuaranteeIndexation({
                   }
                 />
               </label>
-              <label>
-                מדד בסיס / חודש
-                <select
-                  value={c.baseValueId ?? ''}
-                  onChange={(e) =>
-                    setComponents((a) =>
-                      a.map((x, j) =>
-                        j === i ? { ...x, baseValueId: e.target.value || null } : x,
-                      ),
-                    )
-                  }
-                >
-                  <option value="">ללא הצמדה</option>
-                  {indices?.values.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {indices.series.find((s) => s.code === v.seriesCode)?.name} · {v.period} ·{' '}
-                      {v.value} · בסיס {v.base}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <IndexBasePicker
+                value={c.baseValueId}
+                indices={indices}
+                onChange={(baseValueId) =>
+                  setComponents((a) => a.map((x, j) => (j === i ? { ...x, baseValueId } : x)))
+                }
+              />
               <button
                 type="button"
                 className="button secondary"

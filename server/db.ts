@@ -16,16 +16,18 @@ type FacilityRow = Omit<
   dayBasis: 360 | 365 | 366;
   documentFeeTiers: string;
 };
-type GuaranteeRow = Omit<Guarantee, 'pricing'> & {
+type GuaranteeRow = Omit<Guarantee, 'pricing' | 'additionalBeneficiaryIds'> & {
   pricing: string;
+  additionalBeneficiaryIds: string;
   createdBy: string;
   approvedBy: string | null;
   paymentReference: string;
 };
-export const guaranteeSelect = `SELECT r.*, g.number, g.issuedAt, c.name companyName, f.name facilityName, f.kind facilityKind, COALESCE(r.ownerId,f.companyId) ownerId, owner.name ownerName, b.name beneficiaryName FROM requests r JOIN companies c ON c.id=r.companyId JOIN facilities f ON f.id=r.facilityId JOIN companies owner ON owner.id=COALESCE(r.ownerId,f.companyId) JOIN beneficiaries b ON b.id=r.beneficiaryId LEFT JOIN guarantees g ON g.requestId=r.id`;
+export const guaranteeSelect = `SELECT r.*, g.number, g.issuedAt, c.name companyName, f.name facilityName, f.kind facilityKind, COALESCE(r.ownerId,f.companyId) ownerId, owner.name ownerName, b.name || COALESCE((SELECT group_concat(' / ' || extra.name, '') FROM json_each(r.additionalBeneficiaryIds) j JOIN beneficiaries extra ON extra.id=j.value), '') beneficiaryName FROM requests r JOIN companies c ON c.id=r.companyId JOIN facilities f ON f.id=r.facilityId JOIN companies owner ON owner.id=COALESCE(r.ownerId,f.companyId) JOIN beneficiaries b ON b.id=r.beneficiaryId LEFT JOIN guarantees g ON g.requestId=r.id`;
 export const mapGuarantee = (r: GuaranteeRow) => ({
   ...r,
   pricing: JSON.parse(r.pricing) as Guarantee['pricing'],
+  additionalBeneficiaryIds: JSON.parse(r.additionalBeneficiaryIds ?? '[]') as string[],
 });
 export async function getGuarantee(db: D1Database, id: string) {
   const row = await db

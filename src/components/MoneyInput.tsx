@@ -5,23 +5,35 @@ export function MoneyInput({
   value,
   defaultValue,
   onValueChange,
+  onRawChange,
+  showZero = false,
   ...props
 }: Omit<ComponentProps<'input'>, 'type' | 'value' | 'defaultValue' | 'onChange'> & {
   value?: number;
   defaultValue?: number;
   onValueChange?: (value: number) => void;
+  onRawChange?: (value: string) => void;
+  showZero?: boolean;
 }) {
   const [internal, setInternal] = useState(
     value !== undefined
-      ? String(value || '')
+      ? value === 0 && !showZero
+        ? ''
+        : String(value)
       : defaultValue !== undefined
         ? String(defaultValue)
         : '',
   );
   useEffect(() => {
     if (value !== undefined)
-      setInternal((current) => (Number(current) === value ? current : String(value || '')));
-  }, [value]);
+      setInternal((current) =>
+        Number(current) === value && (current !== '' || !showZero)
+          ? current
+          : value === 0 && !showZero
+            ? ''
+            : String(value),
+      );
+  }, [value, showZero]);
   const raw = internal;
   const parts = raw.split('.');
   const display =
@@ -39,6 +51,7 @@ export function MoneyInput({
         if (!/^\d*(\.\d{0,2})?$/.test(next)) return;
         setInternal(next);
         onValueChange?.(Number(next));
+        onRawChange?.(next);
       }}
     />
   );

@@ -732,6 +732,25 @@ describe('Authenticated application integration', () => {
     expect((await request('/guarantees/' + id + '/document-data', body, operator)).status).toBe(
       403,
     );
+    expect((await request('/guarantees/' + id + '/document-data', body, admin)).status).toBe(422);
+    expect(
+      (
+        await request(
+          '/facilities/f/collateral',
+          {
+            kind: 'המחאת זכות',
+            description: 'Assignment',
+            amountMinor: 0,
+            percentageBps: 0,
+            expiresOn: '2099-01-01',
+            url: '',
+            notes: '',
+            reason: 'Agreed collateral',
+          },
+          admin,
+        )
+      ).status,
+    ).toBe(201);
     expect((await request('/guarantees/' + id + '/document-data', body, admin)).status).toBe(200);
     expect((await request('/guarantees/' + id + '/document-data', body, admin)).status).toBe(409);
     for (const [action, version] of [
@@ -3456,5 +3475,226 @@ describe('admin role preview API', () => {
     });
     expect(response.status).toBe(403);
     expect((await request('/bootstrap', undefined, cookie)).status).toBe(200);
+  });
+});
+
+describe('document fee ceiling', () => {
+  it('saves a negotiated cap, rejects caps below minimum and preserves existing pricing', async () => {
+    db.exec("UPDATE facilities SET minDocumentFeeMinor=100 WHERE id='f'");
+    const operator = await login('operator'),
+      manager = await login('manager');
+    const created = await request('/guarantees', input, operator);
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    const oldPricing = String(
+      db.prepare('SELECT pricing FROM requests WHERE id=?').get(id)?.pricing,
+    );
+    const version = Number(
+      db.prepare("SELECT version FROM facilities WHERE id='f'").get()?.version,
+    );
+    const pricing = {
+      version,
+      reason: 'Agreed document fee limit',
+      rules: [],
+      basis: 360,
+      utilizationTiming: 'after',
+      documentFeeTiers: [{ upToMinor: null, rateBps: 15 }],
+    };
+    expect(
+      (await request('/facilities/f/pricing', { ...pricing, maxDocumentFeeMinor: 50 }, manager))
+        .status,
+    ).toBe(422);
+    expect(
+      (await request('/facilities/f/pricing', { ...pricing, maxDocumentFeeMinor: 450000 }, manager))
+        .status,
+    ).toBe(200);
+    expect(
+      db.prepare("SELECT maxDocumentFeeMinor FROM facilities WHERE id='f'").get()
+        ?.maxDocumentFeeMinor,
+    ).toBe(450000);
+    expect(String(db.prepare('SELECT pricing FROM requests WHERE id=?').get(id)?.pricing)).toBe(
+      oldPricing,
+    );
+  });
+});
+
+describe('editable industry sectors', () => {
+  it('lets managers add and disable a sector while preserving existing requests', async () => {
+    const manager = await login('manager'),
+      operator = await login('operator');
+    const payload = { name: 'ענף בדיקה', active: true, version: null, reason: 'תנאי רשימה חדשים' };
+    expect((await request('/industry-sectors', payload, operator)).status).toBe(403);
+    expect((await request('/industry-sectors', payload, manager)).status).toBe(200);
+    const created = await request(
+      '/guarantees',
+      { ...input, industrySector: payload.name },
+      operator,
+    );
+    expect(created.status, await created.clone().text()).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    expect(
+      (await request('/industry-sectors', { ...payload, active: false, version: 1 }, manager))
+        .status,
+    ).toBe(200);
+    expect(
+      (await request('/guarantees', { ...input, industrySector: payload.name }, operator)).status,
+    ).toBe(422);
+    expect(
+      db.prepare('SELECT industrySector FROM requests WHERE id=?').get(id)?.industrySector,
+    ).toBe(payload.name);
+    const bootstrap = (await (await request('/bootstrap', undefined, operator)).json()) as {
+      industrySectors: string[];
+    };
+    expect(bootstrap.industrySectors).not.toContain(payload.name);
+  });
+});
+
+describe('network document references', () => {
+  it('stores a Windows share path and rejects executable links', async () => {
+    const operator = await login('operator');
+    const create = await request(
+      '/guarantees',
+      { ...input, folderUrl: String.raw`\\server\guarantees\case` },
+      operator,
+    );
+    expect(create.status, await create.clone().text()).toBe(201);
+    const { id } = (await create.json()) as { id: string };
+    expect(db.prepare('SELECT folderUrl FROM requests WHERE id=?').get(id)?.folderUrl).toBe(
+      String.raw`\\server\guarantees\case`,
+    );
+    const doc = {
+      entityType: 'guarantee',
+      entityId: id,
+      name: 'signed',
+      kind: 'טופס בקשה חתום',
+      version: 1,
+      url: String.raw`\\server\guarantees\signed.pdf`,
+    };
+    expect((await request('/documents', doc, operator)).status).toBe(201);
+    expect(
+      (await request('/documents', { ...doc, name: 'bad', url: 'javascript:alert(1)' }, operator))
+        .status,
+    ).toBe(422);
+  });
+});
+
+describe('new request parties and indexation', () => {
+  it('records additional beneficiaries and an official base atomically and finds them in search', async () => {
+    const operator = await login('operator');
+    db.exec(`INSERT INTO beneficiaries(id,name,kind) VALUES('b2','Second beneficiary','private'),('b3','Third beneficiary','private');
+      INSERT INTO index_values(id,seriesCode,period,base,value,fetchedAt,sourceUrl) VALUES('base','120010','2025-01','2024',100,'2026-01-01','https://api.cbs.gov.il/'),('latest','120010','2026-01','2024',110,'2026-02-01','https://api.cbs.gov.il/');`);
+    const created = await request(
+      '/guarantees',
+      { ...input, additionalBeneficiaryIds: ['b2', 'b3'], initialIndexBaseId: 'base' },
+      operator,
+    );
+    expect(created.status, await created.clone().text()).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    const saved = db
+      .prepare(
+        'SELECT principalMinor,indexedMinor,additionalBeneficiaryIds FROM requests WHERE id=?',
+      )
+      .get(id);
+    expect(saved?.principalMinor).toBe(100000);
+    expect(saved?.indexedMinor).toBe(110000);
+    expect(JSON.parse(String(saved?.additionalBeneficiaryIds))).toEqual(['b2', 'b3']);
+    expect(
+      db.prepare('SELECT baseValueId FROM index_components WHERE requestId=?').get(id)?.baseValueId,
+    ).toBe('base');
+    const found = await request('/guarantees?search=Second%20beneficiary', undefined, operator);
+    expect(found.status).toBe(200);
+    expect(JSON.stringify(await found.json())).toContain(id);
+    expect(
+      (await request('/guarantees', { ...input, additionalBeneficiaryIds: ['b', 'b2'] }, operator))
+        .status,
+    ).toBe(422);
+    expect(
+      (await request('/guarantees', { ...input, additionalBeneficiaryIds: ['missing'] }, operator))
+        .status,
+    ).toBe(422);
+    expect(
+      (await request('/guarantees', { ...input, initialIndexBaseId: 'missing' }, operator)).status,
+    ).toBe(422);
+  });
+});
+
+describe('received signed application', () => {
+  it('verifies an uploaded or linked signed request without generating a Word template', async () => {
+    const operator = await login('operator');
+    const created = await request('/guarantees', input, operator);
+    const { id } = (await created.json()) as { id: string };
+    const document = await request(
+      '/documents',
+      {
+        entityType: 'guarantee',
+        entityId: id,
+        name: 'בקשה חתומה',
+        kind: 'טופס בקשה חתום',
+        url: String.raw`\\server\signed.pdf`,
+        version: 1,
+      },
+      operator,
+    );
+    expect(document.status).toBe(201);
+    const { id: documentId } = (await document.json()) as { id: string };
+    const saved = await request(
+      `/guarantees/${id}/received-application`,
+      {
+        version: 1,
+        documentId,
+        signerName: 'לקוח',
+        signedOn: today(),
+        verified: true,
+        reason: 'החתימה נבדקה',
+      },
+      operator,
+    );
+    expect(saved.status, await saved.clone().text()).toBe(201);
+    expect(
+      db
+        .prepare(
+          "SELECT count(*) n FROM current_customer_signatures WHERE requestId=? AND kind='request'",
+        )
+        .get(id)?.n,
+    ).toBe(1);
+  });
+});
+
+describe('automatic request form drafts', () => {
+  it('isolates drafts per user and closes the draft atomically when the request is created', async () => {
+    const operator = await login('operator'),
+      manager = await login('manager');
+    const draftId = crypto.randomUUID();
+    expect(
+      (
+        await request(
+          '/request-form-draft',
+          { id: draftId, revision: 1, data: { form: { notes: 'partial' } } },
+          operator,
+        )
+      ).status,
+    ).toBe(200);
+    const own = (await (await request('/request-form-draft', undefined, operator)).json()) as {
+      draft: { id: string };
+    };
+    const other = (await (await request('/request-form-draft', undefined, manager)).json()) as {
+      draft: unknown;
+    };
+    expect(own.draft.id).toBe(draftId);
+    expect(other.draft).toBeNull();
+    const created = await request('/guarantees', { ...input, formDraftId: draftId }, operator);
+    expect(created.status, await created.clone().text()).toBe(201);
+    await request(
+      '/request-form-draft',
+      { id: draftId, revision: 2, data: { form: { notes: 'late' } } },
+      operator,
+    );
+    expect(
+      (
+        (await (await request('/request-form-draft', undefined, operator)).json()) as {
+          draft: unknown;
+        }
+      ).draft,
+    ).toBeNull();
   });
 });

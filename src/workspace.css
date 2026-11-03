@@ -52,6 +52,17 @@
   align-items: end;
   margin-block: 15px;
 }
+.index-base-picker {
+  display: grid;
+  grid-template-columns: minmax(140px, 2fr) minmax(85px, 1fr) minmax(135px, 2fr);
+  gap: 8px;
+  min-width: 0;
+}
+@media (max-width: 800px) {
+  .index-base-picker {
+    grid-template-columns: 1fr;
+  }
+}
 .audit-records pre {
   max-width: 100%;
   overflow: auto;

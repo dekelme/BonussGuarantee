@@ -1,6 +1,7 @@
+import { ResourceReference } from '../components/ResourceReference';
 import { ReviewPanel } from './ReviewPanel';
 import type { ReviewState } from '../../shared/reviews';
-import { useQueryState } from '../lib/query-state';
+import { updateView, useQueryState } from '../lib/query-state';
 import { DocumentsPanel } from './DocumentsPanel';
 import { DocumentWorkflowPanel } from './DocumentWorkflowPanel';
 import { IssuancePanel } from './IssuancePanel';
@@ -140,6 +141,58 @@ export function GuaranteeDetail({
             <div className="detail-progress">
               <Progress status={g.status} full />
             </div>
+            {['draft', 'approval', 'payment', 'ready'].includes(g.status) && (
+              <section className="workflow-summary" aria-label="השלב הבא בטיפול">
+                <strong>המשך טיפול בבקשה</strong>
+                <span>
+                  {g.status === 'draft'
+                    ? 'יש להשלים את פרטי הבקשה ולהגיש אותה לאישור.'
+                    : g.status === 'approval'
+                      ? data!.reviews.ready
+                        ? 'הבדיקות הושלמו; ניתן להמשיך לפי ההרשאות ותנאי הבקשה.'
+                        : 'יש להשלים את בדיקות החיתום והמשפט לפני מעבר לתשלום.'
+                      : g.status === 'payment'
+                        ? 'יש לתעד את התשלום ולהשלים את מסמכי הלקוח.'
+                        : 'יש להשלים בדיקת נוסח, מסמכים חתומים ואסמכתת הנפקה לפני ההנפקה.'}
+                </span>
+                {g.status === 'approval' &&
+                  data!.reviews.tasks
+                    .filter((task) => !task.decision)
+                    .map((task) => (
+                      <small key={task.id}>
+                        ממתין ל{task.scope === 'legal' ? 'בדיקה משפטית' : 'בדיקת חיתום'} ·{' '}
+                        {task.assigneeName}
+                      </small>
+                    ))}
+                <div className="button-group">
+                  {g.status === 'approval' && (
+                    <button
+                      type="button"
+                      className="button secondary"
+                      onClick={() => setTab('reviews')}
+                    >
+                      פתיחת הבדיקות
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => setTab('documents')}
+                  >
+                    מסמכי לקוח
+                  </button>
+                  {g.status === 'ready' && (
+                    <button
+                      type="button"
+                      className="button secondary"
+                      onClick={() => setTab('issuance')}
+                    >
+                      בדיקת נוסח והנפקה
+                    </button>
+                  )}
+                </div>
+              </section>
+            )}
             <div className="tabs">
               {[
                 ['details', 'פרטי הערבות'],
@@ -166,6 +219,10 @@ export function GuaranteeDetail({
                   state={data!.reviews}
                   onChanged={onChanged}
                   onDocuments={() => setTab('documents')}
+                  facility={bootstrap.facilities.find((facility) => facility.id === g.facilityId)}
+                  onFacility={() =>
+                    updateView({ guarantee: undefined, facility: g.facilityId }, 'push')
+                  }
                 />
               )}
               {tab !== 'reviews' && !data!.reviews.ready && (
@@ -235,16 +292,11 @@ export function GuaranteeDetail({
                     ))}
                   </dl>
                   {g.folderUrl && (
-                    <a
-                      className="document-link"
-                      href={g.folderUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
+                    <ResourceReference reference={g.folderUrl} className="document-link">
                       <FileText size={18} />
                       לתיקיית המסמכים
                       <ExternalLink size={15} />
-                    </a>
+                    </ResourceReference>
                   )}
                   {g.notes && <p className="form-note">{g.notes}</p>}
                   {g.status === 'expired' && !g.releasedAt && (

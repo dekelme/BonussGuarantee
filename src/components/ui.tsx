@@ -69,14 +69,7 @@ export function Modal({
     };
   }, []);
   return (
-    <dialog
-      ref={ref}
-      className={`modal ${wide ? 'wide' : ''}`}
-      onCancel={onClose}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <dialog ref={ref} className={`modal ${wide ? 'wide' : ''}`} onCancel={onClose}>
       <header className="modal-head">
         <div>
           <h2>{title}</h2>

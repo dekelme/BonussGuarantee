@@ -1,5 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { can, canReviewRecord, type Guarantee, type User } from '../../shared/domain';
+import {
+  can,
+  canReviewRecord,
+  guaranteeTypes,
+  type Guarantee,
+  type Facility,
+  type User,
+} from '../../shared/domain';
 import {
   canReviewScope,
   canDecideReview,
@@ -9,7 +16,7 @@ import {
   type ReviewTask,
 } from '../../shared/reviews';
 import { api, useApi } from '../lib/api';
-import { date } from '../lib/format';
+import { date, money } from '../lib/format';
 import { ErrorBox, Field, Loading } from '../components/ui';
 
 export function ReviewTaskRows({ tasks }: { tasks: ReviewTask[] }) {
@@ -54,12 +61,16 @@ export function ReviewPanel({
   state,
   onChanged,
   onDocuments,
+  facility,
+  onFacility,
 }: {
   guarantee: Guarantee;
   user: User;
   state: ReviewState;
   onChanged: () => void;
   onDocuments: () => void;
+  facility?: Facility;
+  onFacility: () => void;
 }) {
   const reviewers = useApi<User[]>('/reviewers');
   const [selected, setSelected] = useState<Partial<Record<ReviewScope, string>>>(() =>
@@ -117,6 +128,55 @@ export function ReviewPanel({
   return (
     <>
       <h3>בדיקות חיתומיות ומשפטיות</h3>
+      {facility ? (
+        <section className="record-form">
+          <h4>תנאי המסגרת לבדיקת החתם</h4>
+          <dl className="details-grid">
+            <div>
+              <dt>מסגרת</dt>
+              <dd>{facility.name}</dd>
+            </div>
+            <div>
+              <dt>יתרה פנויה כעת</dt>
+              <dd>{money(facility.availableMinor)}</dd>
+            </div>
+            <div>
+              <dt>גבולות לסכום ערבות</dt>
+              <dd>
+                {money(facility.minMinor)} – {money(facility.maxMinor)}
+              </dd>
+            </div>
+            <div>
+              <dt>משך מרבי</dt>
+              <dd>{facility.maxDays} ימים</dd>
+            </div>
+            <div>
+              <dt>סוגי ערבויות מותרים</dt>
+              <dd>{facility.allowedTypes.map((type) => guaranteeTypes[type]).join(', ')}</dd>
+            </div>
+            <div>
+              <dt>אישור מסגרת</dt>
+              <dd>
+                {facility.committee
+                  ? `בתוקף עד ${date(facility.committee.expiresOn)}`
+                  : 'לא הוגדר אישור ועדה'}
+              </dd>
+            </div>
+          </dl>
+          <p className="form-note">
+            היתרה היא היתרה הנוכחית וכוללת שריון קיים; פרטי המסגרת המלאים כוללים את האישור והמסמכים.
+          </p>
+          <button type="button" className="button secondary" onClick={onFacility}>
+            פתיחת תנאי המסגרת ואישור הוועדה
+          </button>
+        </section>
+      ) : (
+        <p className="form-note">
+          {g.facilityKind === 'standalone'
+            ? 'ערבות זו אינה משויכת למסגרת לקוח.'
+            : 'פרטי המסגרת אינם זמינים בתצוגה זו.'}
+        </p>
+      )}
       <p className="form-note">
         התפעול בוחר את הבדיקות הנדרשות ואת האחראים. הבדיקות מתקיימות במקביל; כל הבדיקות שנבחרו
         נדרשות לפני אישור לתשלום. אישור זה אינו מחליף את אישור הלקוח ואת המסמך החתום מהפרונטר.

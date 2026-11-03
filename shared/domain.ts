@@ -11,6 +11,7 @@ export const guaranteeTypes = {
   workforce: 'כוח אדם',
   tax: 'מיסים',
   payment: 'תשלום',
+  other: 'אחר',
 } as const;
 export type GuaranteeType = keyof typeof guaranteeTypes;
 export const statuses = {
@@ -106,6 +107,7 @@ export interface Facility {
   minFeeMinor: number;
   documentFeeMinor: number;
   minDocumentFeeMinor?: number;
+  maxDocumentFeeMinor?: number | null;
   vatBps: number;
   activeMinor: number;
   reservedMinor: number;
@@ -130,6 +132,7 @@ export interface Pricing {
   feeMinor: number;
   documentFeeMinor: number;
   minDocumentFeeMinor?: number;
+  maxDocumentFeeMinor?: number | null;
   vatBps: number;
   vatMinor: number;
   totalMinor: number;
@@ -160,6 +163,7 @@ export interface Guarantee {
   facilityName: string;
   beneficiaryId: string;
   beneficiaryName: string;
+  additionalBeneficiaryIds?: string[];
   type: GuaranteeType;
   status: Status;
   principalMinor: number;
@@ -212,6 +216,7 @@ export interface Alert {
   owner: string;
 }
 export interface Bootstrap {
+  industrySectors?: string[];
   user: User;
   demo: boolean;
   companies: Company[];
@@ -239,13 +244,20 @@ export interface Portfolio {
 const text = z.string().trim().min(1, 'שדה חובה').max(200);
 const day = z.iso.date({ error: 'יש להזין תאריך תקין' });
 const amount = z.number().int().positive().max(1_000_000_000_000);
-export const safeUrl = z.union([
-  z.literal(''),
-  z
-    .url()
-    .max(2000)
-    .refine((v) => new URL(v).protocol === 'https:', 'יש להזין קישור HTTPS'),
-]);
+export const isNetworkPath = (v: string) =>
+  /^\\\\[^\\/]+\\[^\\/]+(?:\\.*)?$/.test(v) || /^[a-zA-Z]:\\[^\\]+/.test(v);
+export const safeUrl = z
+  .string()
+  .trim()
+  .max(2000)
+  .refine((v) => {
+    if (!v || isNetworkPath(v)) return true;
+    try {
+      return new URL(v).protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }, 'יש להזין קישור HTTPS או נתיב רשת מלא');
 export const requestSchema = z
   .object({
     guarantorId: text.nullable().optional(),
@@ -271,6 +283,9 @@ export const requestSchema = z
       })
       .optional(),
     beneficiaryId: text,
+    additionalBeneficiaryIds: z.array(text).max(2).optional(),
+    initialIndexBaseId: text.nullable().optional(),
+    formDraftId: z.uuid().optional(),
     type: z.enum(Object.keys(guaranteeTypes) as [GuaranteeType, ...GuaranteeType[]]),
     principalMinor: amount,
     startsOn: day,
@@ -283,6 +298,12 @@ export const requestSchema = z
     notes: z.string().max(3000).default(''),
     fronterId: z.string().nullable().default(null),
   })
+  .refine(
+    (v) =>
+      new Set([v.beneficiaryId, ...(v.additionalBeneficiaryIds ?? [])]).size ===
+      1 + (v.additionalBeneficiaryIds?.length ?? 0),
+    { message: 'יש לבחור מוטבים שונים', path: ['additionalBeneficiaryIds'] },
+  )
   .refine((v) => v.endsOn >= v.startsOn, { message: 'סיום התוקף קודם לתחילתו', path: ['endsOn'] })
   .refine((v) => v.releaseOn >= v.endsOn, {
     message: 'מועד השחרור הצפוי אינו יכול להקדים את סיום התוקף',
@@ -402,10 +423,14 @@ export function price(
   );
   const calculatedMinor = Math.round((((principalMinor * rate) / 10000) * days) / basis);
   const feeMinor = Math.max(calculatedMinor, f.minFeeMinor);
-  const documentFeeMinor = Math.max(
+  const uncappedDocumentFeeMinor = Math.max(
     documentFeeFor(principalMinor, f.documentFeeMinor, f.documentFeeTiers),
     f.minDocumentFeeMinor ?? 0,
   );
+  const documentFeeMinor =
+    f.maxDocumentFeeMinor == null
+      ? uncappedDocumentFeeMinor
+      : Math.min(uncappedDocumentFeeMinor, f.maxDocumentFeeMinor);
   const vatMinor = Math.round(((feeMinor + documentFeeMinor) * f.vatBps) / 10000);
   return {
     principalMinor,
@@ -421,6 +446,7 @@ export function price(
     minimumApplied: feeMinor > calculatedMinor,
     minFeeMinor: f.minFeeMinor,
     minDocumentFeeMinor: f.minDocumentFeeMinor ?? 0,
+    maxDocumentFeeMinor: f.maxDocumentFeeMinor ?? null,
     feeMinor,
     documentFeeMinor,
     vatBps: f.vatBps,

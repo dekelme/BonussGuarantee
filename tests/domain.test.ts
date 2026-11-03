@@ -6,6 +6,7 @@ import {
   validateFacility,
   requestSchema,
   availableActions,
+  safeUrl,
   type Guarantee,
   type Facility,
   type RequestInput,
@@ -56,6 +57,17 @@ const request: RequestInput = {
   fronterId: null,
 };
 describe('Business rules', () => {
+  it('accepts secure links and full network paths but rejects executable or insecure URLs', () => {
+    for (const path of [
+      '',
+      'https://example.test/folder',
+      String.raw`\\server\share\folder`,
+      String.raw`Z:\folder\file.pdf`,
+    ])
+      expect(safeUrl.safeParse(path).success).toBe(true);
+    for (const path of ['javascript:alert(1)', 'http://example.test/file', 'not a full path'])
+      expect(safeUrl.safeParse(path).success).toBe(false);
+  });
   it('allows amendments on Run-Off lines but never initial issuance, even with an existing reservation', () => {
     const f = { ...facility, status: 'runoff' };
     expect(validateFacility(request, f, request.principalMinor).some((c) => !c.pass)).toBe(true);
@@ -82,6 +94,26 @@ describe('Business rules', () => {
     expect(p.documentFeeMinor).toBe(10000);
     expect(p.minDocumentFeeMinor).toBe(10000);
     expect(p.totalMinor).toBe(17700);
+  });
+  it('caps document fees at the agreed maximum, without changing uncapped agreements', () => {
+    const terms = {
+      ...facility,
+      minDocumentFeeMinor: 10000,
+      documentFeeTiers: [{ upToMinor: null, rateBps: 15 }],
+    };
+    const uncapped = price(500000000, '2026-01-01', '2026-07-01', terms);
+    const capped = price(500000000, '2026-01-01', '2026-07-01', {
+      ...terms,
+      maxDocumentFeeMinor: 450000,
+    });
+    expect(uncapped.documentFeeMinor).toBe(750000);
+    expect(capped.documentFeeMinor).toBe(450000);
+    expect(capped.maxDocumentFeeMinor).toBe(450000);
+    expect(capped.vatMinor).toBe(Math.round((capped.feeMinor + 450000) * 0.18));
+    expect(
+      price(100000, '2026-01-01', '2026-07-01', { ...terms, maxDocumentFeeMinor: 450000 })
+        .documentFeeMinor,
+    ).toBe(10000);
   });
   it('exposes external-number updates to operators without granting sensitive actions', () => {
     expect(availableActions('active', 'operator')).toEqual(['external']);

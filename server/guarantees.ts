@@ -1,4 +1,5 @@
 import { getReviewState, getReviewReadiness } from './reviews';
+import { z } from 'zod';
 import { Hono } from 'hono';
 import {
   actionLabels,
@@ -28,8 +29,48 @@ import { calculateValuation, calculationStatement } from './indexation';
 import { isReleaseAction, releaseEligibleOn } from '../shared/release';
 import { getIssuanceReadiness } from './issuance';
 import { creditClasses } from '../shared/credit-conversion';
-import { defaultAlertOn, industrySectors } from '../shared/development';
+import { defaultAlertOn } from '../shared/development';
 export const guarantees = new Hono<AppContext>();
+guarantees.get('/request-form-draft', async (c) => {
+  const user = c.get('user');
+  requirePermission(user, 'write');
+  const draft = await c.env.DB.prepare(
+    'SELECT id,dataJson FROM request_form_drafts WHERE userId=? AND closed=0 ORDER BY updatedAt DESC,rowid DESC LIMIT 1',
+  )
+    .bind(user.id)
+    .first<{ id: string; dataJson: string }>();
+  return c.json({ draft: draft ? { id: draft.id, data: JSON.parse(draft.dataJson) } : null });
+});
+guarantees.post('/request-form-draft', async (c) => {
+  const user = c.get('user');
+  requirePermission(user, 'write');
+  const x = z
+    .object({
+      id: z.uuid(),
+      revision: z.number().int().nonnegative(),
+      data: z.record(z.string(), z.unknown()),
+    })
+    .parse(await c.req.json());
+  const json = JSON.stringify(x.data);
+  if (json.length > 32000) deny('טיוטת הטופס גדולה מדי', 422);
+  await c.env.DB.prepare(
+    `INSERT INTO request_form_drafts(id,userId,dataJson,revision) VALUES(?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET dataJson=excluded.dataJson,revision=excluded.revision,updatedAt=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    WHERE request_form_drafts.userId=excluded.userId AND request_form_drafts.closed=0 AND request_form_drafts.revision<excluded.revision`,
+  )
+    .bind(x.id, user.id, json, x.revision)
+    .run();
+  return c.json({ ok: true });
+});
+guarantees.post('/request-form-draft/discard', async (c) => {
+  const user = c.get('user');
+  requirePermission(user, 'write');
+  const { id } = z.object({ id: z.uuid() }).parse(await c.req.json());
+  await c.env.DB.prepare('UPDATE request_form_drafts SET closed=1 WHERE id=? AND userId=?')
+    .bind(id, user.id)
+    .run();
+  return c.json({ ok: true });
+});
 guarantees.get('/guarantees', async (c) => {
   const q = c.req.query();
   const page = pageNumber(q.page);
@@ -84,7 +125,9 @@ guarantees.post('/guarantees', async (c) => {
   if (input.startsOn < today()) deny('תחילת תוקף ערבות חדשה אינה יכולה להיות בעבר', 422);
   if (
     input.industrySector &&
-    !industrySectors.includes(input.industrySector as (typeof industrySectors)[number])
+    !(await c.env.DB.prepare('SELECT 1 FROM industry_sectors WHERE name=? AND active=1')
+      .bind(input.industrySector)
+      .first())
   )
     deny('ענף משק לא תקין', 422);
   if (input.industrySector === 'אחר' && !input.industryOther.trim())
@@ -96,6 +139,14 @@ guarantees.post('/guarantees', async (c) => {
     .bind(input.beneficiaryId, input.companyId)
     .first<{ groupName: string; version: number }>();
   if (!party) deny('החברה או המוטב אינם פעילים', 422);
+  for (const beneficiaryId of input.additionalBeneficiaryIds ?? []) {
+    if (
+      !(await c.env.DB.prepare('SELECT 1 FROM beneficiaries WHERE id=? AND active=1')
+        .bind(beneficiaryId)
+        .first())
+    )
+      deny('מוטב נוסף אינו פעיל או לא נמצא', 422);
+  }
   if (input.groupOverride) {
     requirePermission(user, 'sensitive');
     if (!input.groupOverrideReason) deny('נדרש נימוק לשינוי השיוך הקבוצתי בעסקה', 422);
@@ -161,6 +212,11 @@ guarantees.post('/guarantees', async (c) => {
   const failures = validateFacility(input, f!).filter((v) => !v.pass);
   if (failures.length) deny(failures.map((v) => v.label).join(' · '), 422);
   const id = crypto.randomUUID();
+  const initialIndex = input.initialIndexBaseId
+    ? await calculateValuation(c.env.DB, id, input.principalMinor, [
+        { weightBps: 10000, baseValueId: input.initialIndexBaseId },
+      ])
+    : null;
   const pricing = price(input.principalMinor, input.startsOn, input.endsOn, f!, input.type);
   const standaloneStatements = standalone
     ? [
@@ -197,6 +253,8 @@ guarantees.post('/guarantees', async (c) => {
        AND EXISTS(SELECT 1 FROM companies WHERE id=? AND version=? AND active=1)
        AND EXISTS(SELECT 1 FROM companies WHERE id=? AND active=1)
        AND EXISTS(SELECT 1 FROM beneficiaries WHERE id=? AND active=1)
+       AND NOT EXISTS(SELECT 1 FROM json_each(?) j LEFT JOIN beneficiaries b ON b.id=j.value WHERE b.id IS NULL OR b.active!=1)
+       AND EXISTS(SELECT 1 FROM industry_sectors WHERE name=? AND active=1)
        AND (? IS NULL OR EXISTS(SELECT 1 FROM companies WHERE id=? AND version=? AND active=1))
        AND (? IS NULL OR EXISTS(SELECT 1 FROM fronters WHERE id=? AND active=1))`,
       [
@@ -208,6 +266,8 @@ guarantees.post('/guarantees', async (c) => {
         party.version,
         ownerId,
         input.beneficiaryId,
+        JSON.stringify(input.additionalBeneficiaryIds ?? []),
+        input.industrySector,
         input.guarantorId ?? null,
         input.guarantorId ?? null,
         guarantor?.version ?? null,
@@ -216,7 +276,7 @@ guarantees.post('/guarantees', async (c) => {
       ],
       [
         c.env.DB.prepare(
-          `INSERT INTO requests(id,facilityId,companyId,beneficiaryId,fronterId,type,principalMinor,indexedMinor,startsOn,endsOn,releaseOn,claimDays,contractNumber,folderUrl,crmReference,notes,pricing,createdBy,status,ownerId,outsideCompanyAcknowledged,industrySector,industryOther,creditClass) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'approval',?,?,?,?,?)`,
+          `INSERT INTO requests(id,facilityId,companyId,beneficiaryId,fronterId,type,principalMinor,indexedMinor,startsOn,endsOn,releaseOn,claimDays,contractNumber,folderUrl,crmReference,notes,pricing,createdBy,status,ownerId,outsideCompanyAcknowledged,industrySector,industryOther,creditClass,additionalBeneficiaryIds) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'approval',?,?,?,?,?,?)`,
         ).bind(
           id,
           input.facilityId,
@@ -225,7 +285,7 @@ guarantees.post('/guarantees', async (c) => {
           input.fronterId,
           input.type,
           input.principalMinor,
-          input.principalMinor,
+          initialIndex?.indexedMinor ?? input.principalMinor,
           input.startsOn,
           input.endsOn,
           input.releaseOn,
@@ -241,7 +301,24 @@ guarantees.post('/guarantees', async (c) => {
           input.industrySector,
           input.industryOther,
           input.creditClass,
+          JSON.stringify(input.additionalBeneficiaryIds ?? []),
         ),
+        ...(initialIndex
+          ? [
+              c.env.DB.prepare(
+                'INSERT INTO index_components(id,requestId,weightBps,baseValueId) VALUES(?,?,?,?)',
+              ).bind(crypto.randomUUID(), id, 10000, input.initialIndexBaseId),
+              calculationStatement(c.env.DB, id, input.principalMinor, initialIndex, user.id),
+            ]
+          : []),
+        ...(input.formDraftId
+          ? [
+              c.env.DB.prepare(
+                `INSERT INTO request_form_drafts(id,userId,dataJson,revision,closed) VALUES(?,?,'{}',0,1)
+          ON CONFLICT(id) DO UPDATE SET closed=1 WHERE request_form_drafts.userId=excluded.userId`,
+              ).bind(input.formDraftId, user.id),
+            ]
+          : []),
         eventStatement(c.env.DB, {
           entityType: 'guarantee',
           entityId: id,
@@ -293,7 +370,10 @@ guarantees.post('/guarantees/:id/draft', async (c) => {
   const x = requestSchema.parse({ ...g, ...raw, facilityId: g.facilityId });
   if (
     x.industrySector &&
-    !industrySectors.includes(x.industrySector as (typeof industrySectors)[number])
+    x.industrySector !== g.industrySector &&
+    !(await c.env.DB.prepare('SELECT 1 FROM industry_sectors WHERE name=? AND active=1')
+      .bind(x.industrySector)
+      .first())
   )
     deny('ענף משק אינו תקין', 422);
   if (x.industrySector === 'אחר' && !x.industryOther.trim()) deny('יש לפרט את ענף המשק האחר', 422);
@@ -305,6 +385,8 @@ guarantees.post('/guarantees/:id/draft', async (c) => {
     x.companyId !== g.companyId ||
     x.ownerId !== g.ownerId ||
     x.beneficiaryId !== g.beneficiaryId ||
+    JSON.stringify(x.additionalBeneficiaryIds ?? []) !==
+      JSON.stringify(g.additionalBeneficiaryIds ?? []) ||
     x.guarantorId !== g.guarantorId ||
     x.fronterId !== g.fronterId
   )

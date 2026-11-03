@@ -141,6 +141,8 @@ facilities.post('/:id', async (c) => {
     id = c.req.param('id');
   const before = await getFacility(c.env.DB, id);
   if (!before) throw new HTTPException(404, { message: 'מסגרת לא נמצאה' });
+  if (before.maxDocumentFeeMinor != null && x.minDocumentFeeMinor > before.maxDocumentFeeMinor)
+    deny('עמלת המינימום למסמכים אינה יכולה לעלות על העמלה המרבית שהוגדרה', 422);
   if (x.status === 'cancelled' && before.activeMinor + before.reservedMinor > 0)
     deny(
       'לא ניתן לבטל מסגרת שיש בה ערבויות קיימות או שריון. לסגירה להנפקות חדשות יש לבחור Run-Off.',
@@ -217,6 +219,13 @@ facilities.post('/:id/pricing', async (c) => {
         )
         .max(20)
         .optional(),
+      maxDocumentFeeMinor: z
+        .number()
+        .int()
+        .nonnegative()
+        .max(1_000_000_000_000)
+        .nullable()
+        .optional(),
       utilizationTiming: z.enum(['before', 'after']),
     })
     .parse(await c.req.json());
@@ -226,6 +235,12 @@ facilities.post('/:id/pricing', async (c) => {
     before = await getFacility(c.env.DB, id);
   if (!before) throw new HTTPException(404, { message: 'מסגרת לא נמצאה' });
   const tiers = x.documentFeeTiers ?? before.documentFeeTiers ?? [];
+  const maxDocumentFeeMinor =
+    x.maxDocumentFeeMinor === undefined
+      ? (before.maxDocumentFeeMinor ?? null)
+      : x.maxDocumentFeeMinor;
+  if (maxDocumentFeeMinor !== null && maxDocumentFeeMinor < (before.minDocumentFeeMinor ?? 0))
+    deny('עמלת המסמכים המרבית אינה יכולה להיות נמוכה מעמלת המינימום', 422);
   if (x.basis !== before.pricingBasis) requirePermission(c.get('user'), 'admin');
   if (
     tiers.some((t, i) =>
@@ -239,8 +254,15 @@ facilities.post('/:id/pricing', async (c) => {
   await c.env.DB.batch(
     versionedStatements(c.env.DB, 'facilities', id, x.version, [
       c.env.DB.prepare(
-        'UPDATE facilities SET pricingRules=?,dayBasis=?,documentFeeTiers=?,utilizationTiming=?,version=version+1 WHERE id=?',
-      ).bind(JSON.stringify(x.rules), x.basis, JSON.stringify(tiers), x.utilizationTiming, id),
+        'UPDATE facilities SET pricingRules=?,dayBasis=?,documentFeeTiers=?,utilizationTiming=?,maxDocumentFeeMinor=?,version=version+1 WHERE id=?',
+      ).bind(
+        JSON.stringify(x.rules),
+        x.basis,
+        JSON.stringify(tiers),
+        x.utilizationTiming,
+        maxDocumentFeeMinor,
+        id,
+      ),
       eventStatement(c.env.DB, {
         entityType: 'facility',
         entityId: id,
@@ -250,6 +272,7 @@ facilities.post('/:id/pricing', async (c) => {
           rules: before.pricingRules,
           basis: before.pricingBasis,
           documentFeeTiers: before.documentFeeTiers,
+          maxDocumentFeeMinor: before.maxDocumentFeeMinor,
           utilizationTiming: before.utilizationTiming,
         },
         after: x,

@@ -74,6 +74,15 @@ documentWorkflow.post('/guarantees/:id/document-data', async (c) => {
   if (x.data.assignmentRequired !== old.data.assignmentRequired) {
     requirePermission(u, 'sensitive');
     if (x.data.assignmentReason.trim().length < 3) deny('נדרש תיעוד ההסכמה לגבי המחאת זכות', 422);
+    if (
+      x.data.assignmentRequired &&
+      !(await c.env.DB.prepare(
+        "SELECT 1 FROM facility_collateral WHERE facilityId=? AND active=1 AND TRIM(kind)='המחאת זכות'",
+      )
+        .bind(g.facilityId)
+        .first())
+    )
+      deny('נדרשת בטוחה מסוג המחאת זכות במסגרת לפני הגדרת המחאת זכות לערבות', 422);
   }
   if (x.data.legacyMinimumFeeMinor !== old.data.legacyMinimumFeeMinor)
     requirePermission(u, 'sensitive');
@@ -372,6 +381,53 @@ documentWorkflow.post('/guarantees/:id/customer-signature', async (c) => {
         actor: u.id,
         action: 'אימות חתימת לקוח: ' + templateKinds[x.kind],
         after: { id: signatureId, ...x },
+        reason: x.reason,
+      }),
+    ]),
+  );
+  return c.json({ id: signatureId }, 201);
+});
+
+// A customer's signed application is received externally; its source reference points
+// to that same received file while remaining a distinct, auditable document record.
+documentWorkflow.post('/guarantees/:id/received-application', async (c) => {
+  const user = c.get('user');
+  requirePermission(user, 'write');
+  const x = z
+    .object({
+      version: z.number().int().positive(),
+      documentId: z.string(),
+      signerName: z.string().trim().min(1).max(200),
+      signedOn: z.iso.date(),
+      verified: z.literal(true),
+      reason: z.string().trim().min(3).max(2000),
+    })
+    .parse(await c.req.json());
+  const id = c.req.param('id');
+  if (!(await getGuarantee(c.env.DB, id))) deny('הערבות לא נמצאה', 404);
+  if (x.signedOn > today()) deny('תאריך חתימה אינו יכול להיות בעתיד', 422);
+  const signed = await c.env.DB.prepare(
+    "SELECT url FROM documents WHERE id=? AND entityType='guarantee' AND entityId=? AND kind='טופס בקשה חתום'",
+  )
+    .bind(x.documentId, id)
+    .first<{ url: string }>();
+  if (!signed) deny('יש לבחור טופס בקשה חתום המשויך לערבות', 422);
+  const sourceId = crypto.randomUUID(),
+    signatureId = crypto.randomUUID();
+  await c.env.DB.batch(
+    versionedStatements(c.env.DB, 'requests', id, x.version, [
+      c.env.DB.prepare(
+        "INSERT INTO documents(id,entityType,entityId,name,kind,url,version,actor,notes) SELECT ?,'guarantee',?,'טופס בקשה שהתקבל','טופס בקשה',?,COALESCE(MAX(version),0)+1,?,? FROM documents WHERE entityType='guarantee' AND entityId=? AND kind='טופס בקשה'",
+      ).bind(sourceId, id, signed.url, user.id, 'אסמכתה לטופס החתום שהתקבל מהלקוח', id),
+      c.env.DB.prepare(
+        "INSERT INTO customer_signatures(id,requestId,kind,sourceId,documentId,signerName,signedOn,termsJson,actor,reason) SELECT ?,requestId,'request',?,?,?,?,termsJson,?,? FROM customer_document_terms WHERE requestId=?",
+      ).bind(signatureId, sourceId, x.documentId, x.signerName, x.signedOn, user.id, x.reason, id),
+      eventStatement(c.env.DB, {
+        entityType: 'guarantee',
+        entityId: id,
+        actor: user.id,
+        action: 'אימות טופס בקשה חתום שהתקבל',
+        after: { id: signatureId, sourceId, ...x },
         reason: x.reason,
       }),
     ]),

@@ -1,3 +1,4 @@
+import { ResourceReference } from '../components/ResourceReference';
 import { useState, type FormEvent } from 'react';
 import {
   can,
@@ -83,9 +84,9 @@ export function IssuancePanel({
           <dt>גרסת הנוסח האחרונה</dt>
           <dd>
             {draft ? (
-              <a href={draft.url} target="_blank" rel="noreferrer">
+              <ResourceReference reference={draft.url}>
                 {draft.name} · גרסה {draft.version}
-              </a>
+              </ResourceReference>
             ) : (
               'יש לקשר טיוטת ערבות או נוסח ערבות'
             )}
@@ -105,9 +106,9 @@ export function IssuancePanel({
           <dt>מסמך חתום</dt>
           <dd>
             {signed && state.wordingApproved ? (
-              <a href={signed.url} target="_blank" rel="noreferrer">
+              <ResourceReference reference={signed.url}>
                 {signed.name} · גרסה {signed.version}
-              </a>
+              </ResourceReference>
             ) : (
               'טרם אומת מסמך חתום לנוסח המאושר'
             )}
