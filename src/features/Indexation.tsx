@@ -1,3 +1,4 @@
+import { NumberInput } from '../components/NumberInput';
 import { useEffect, useState, type FormEvent } from 'react';
 import { can, type User, type Guarantee } from '../../shared/domain';
 import { api, useApi } from '../lib/api';
@@ -21,21 +22,32 @@ export function IndexBasePicker({
   value,
   indices,
   onChange,
+  selection,
+  onSelectionChange,
 }: {
+  selection?: { series: string; year: string };
+  onSelectionChange?: (value: { series: string; year: string }) => void;
   value: string | null;
   indices?: IndicesData;
   onChange: (value: string | null) => void;
 }) {
   const initial = indices?.values.find((item) => item.id === value);
-  const [series, setSeries] = useState(initial?.seriesCode ?? '');
-  const [year, setYear] = useState(initial?.period.slice(0, 4) ?? '');
+  const [local, setLocal] = useState({
+    series: initial?.seriesCode ?? '',
+    year: initial?.period.slice(0, 4) ?? '',
+  });
+  const { series, year } = selection ?? local;
+  const select = (value: { series: string; year: string }) => {
+    setLocal(value);
+    onSelectionChange?.(value);
+  };
   useEffect(() => {
     const selected = indices?.values.find((item) => item.id === value);
-    if (selected) {
-      setSeries(selected.seriesCode);
-      setYear(selected.period.slice(0, 4));
+    if (selected && (series !== selected.seriesCode || year !== selected.period.slice(0, 4))) {
+      // Older saved drafts contain the base ID without the intermediate picker selection.
+      select({ series: selected.seriesCode, year: selected.period.slice(0, 4) });
     }
-  }, [value, indices?.values]);
+  }, [value, indices?.values, series, year]);
   const values = indices?.values.filter((item) => item.seriesCode === series) ?? [];
   const years = [...new Set(values.map((item) => item.period.slice(0, 4)))];
   return (
@@ -45,8 +57,7 @@ export function IndexBasePicker({
         <select
           value={series}
           onChange={(e) => {
-            setSeries(e.target.value);
-            setYear('');
+            select({ series: e.target.value, year: '' });
             onChange(null);
           }}
         >
@@ -65,7 +76,7 @@ export function IndexBasePicker({
             required
             value={year}
             onChange={(e) => {
-              setYear(e.target.value);
+              select({ series, year: e.target.value });
               onChange(null);
             }}
           >
@@ -281,8 +292,7 @@ export function GuaranteeIndexation({
             <div className="index-component" key={i}>
               <label>
                 משקל %
-                <input
-                  type="number"
+                <NumberInput
                   min="0.01"
                   max="100"
                   step=".01"

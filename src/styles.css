@@ -2133,17 +2133,38 @@ pre {
 .checkbox-grid [hidden] {
   display: none !important;
 }
-.workflow-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  padding: 12px 16px;
-  margin: 0 0 12px;
-  background: #eef8fa;
+.received-document {
   border: 1px solid #d2e9ee;
   border-radius: 6px;
+  padding: 18px;
+  margin: 0 0 20px;
 }
-.workflow-summary small {
-  color: #557580;
+.received-document legend {
+  padding: 0 8px;
+  font-weight: 600;
+}
+.workflow-checklist ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.workflow-checklist li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid #e4edef;
+}
+.workflow-checklist li > div {
+  flex: 1;
+}
+.workflow-checklist small {
+  display: block;
+  margin-top: 4px;
+}
+.workflow-checklist .complete {
+  color: #427864;
+}
+.workflow-checklist li > svg {
+  flex-shrink: 0;
 }

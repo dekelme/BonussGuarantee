@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { can, type User } from '../../shared/domain';
 import {
   creditClasses,
+  isSelectableCreditClass,
   type CreditClass,
   type CreditReport,
   type CreditRow,
@@ -67,10 +68,9 @@ export function CreditConversionReport({ user, revision }: { user: User; revisio
         )}
       </div>
       <p className="form-note">
-        שיעורי ההמרה נבדקו מול עמוד 9 שסופק. זהו חישוב המרה חלקי; חישוב דרישת ההון המלא ממתין לנוסחה
-        ולפרמטרים ממחלקת הכספים. סיווגי מכרז ישנים דורשים סיווג מחדש, משום שהעמוד מפריד עסקאות
-        עתידיות מערבויות ביצוע. כיסוי ביטוחי מוכר שהוזן במפורש מחושב ב־10%; אין הסקה אוטומטית מביטוח
-        המסגרת.
+        זהו חישוב המרה חלקי לפי הטבלה שסופקה, ולא דרישת ההון. הנוסחה המלאה, השפעת ביטוח וכלל
+        הריכוזיות של ערבות בודדת מעל 10% מהתיק ממתינים להנחיות כספים. חשיפות עם כיסוי ביטוחי או
+        סיווג קודם שאינו חד־משמעי אינן נכללות בסכום המחושב.
       </p>
       <ErrorBox message={error || report.error} />
       {report.loading ? (
@@ -84,7 +84,7 @@ export function CreditConversionReport({ user, revision }: { user: User; revisio
             </p>
             {!!r.unclassifiedCount && (
               <p className="form-note" role="alert">
-                הדוח חלקי: {r.unclassifiedCount} חשיפות ללא סיווג תקין, בסך{' '}
+                הדוח חלקי: {r.unclassifiedCount} חשיפות הממתינות לסיווג או להנחיות חישוב, בסך{' '}
                 {money(r.unclassifiedMinor)}. הן אינן כלולות בסכום לאחר המרה.
               </p>
             )}
@@ -97,7 +97,7 @@ export function CreditConversionReport({ user, revision }: { user: User; revisio
                     <th>סיווג</th>
                     <th>מקדם</th>
                     <th>חשיפה</th>
-                    <th>כיסוי ביטוחי מוכר</th>
+                    <th>כיסוי ביטוחי מדווח</th>
                     <th>לאחר המרה</th>
                     <th>פעולות</th>
                   </tr>
@@ -112,14 +112,17 @@ export function CreditConversionReport({ user, revision }: { user: User; revisio
                       <td>{row.companyName}</td>
                       <td>{creditClasses[row.creditClass as CreditClass]?.name ?? 'לא סווג'}</td>
                       <td>
-                        {creditClasses[row.creditClass as CreditClass] &&
-                        row.creditClass !== 'tender'
+                        {isSelectableCreditClass(row.creditClass)
                           ? `${creditClasses[row.creditClass as CreditClass].bps / 100}%`
                           : '—'}
                       </td>
                       <td>{money(row.exposureMinor)}</td>
                       <td>{money(row.insuredMinor)}</td>
-                      <td>{row.convertedMinor === null ? 'לא חושב' : money(row.convertedMinor)}</td>
+                      <td>
+                        {row.convertedMinor === null
+                          ? (row.missingReason ?? 'לא חושב')
+                          : money(row.convertedMinor)}
+                      </td>
                       <td>
                         {can(user.role, 'sensitive') && (
                           <button
@@ -157,12 +160,14 @@ export function CreditConversionReport({ user, revision }: { user: User; revisio
             <Field label="סיווג *">
               <select
                 name="creditClass"
-                defaultValue={editing.creditClass === 'tender' ? '' : editing.creditClass}
+                defaultValue={
+                  isSelectableCreditClass(editing.creditClass) ? editing.creditClass : ''
+                }
                 required
               >
                 <option value="">בחירה</option>
                 {Object.entries(creditClasses)
-                  .filter(([key]) => key !== 'tender')
+                  .filter(([key]) => isSelectableCreditClass(key))
                   .map(([key, c]) => (
                     <option key={key} value={key}>
                       {c.name} · {c.bps / 100}%
@@ -172,8 +177,8 @@ export function CreditConversionReport({ user, revision }: { user: User; revisio
             </Field>
             {editing.kind === 'guarantee' && (
               <Field
-                label="סכום כיסוי ביטוחי מוכר בש״ח"
-                hint="הזן רק את החלק שהכיסוי הביטוחי לגביו מוכר לפי ההוראה, עד סכום החשיפה."
+                label="סכום כיסוי ביטוחי מדווח בש״ח"
+                hint="נתון לתיעוד בלבד; עד לקבלת כללי חישוב מכספים, חשיפה עם ביטוח לא תיכלל בסכום ההמרה."
               >
                 <MoneyInput name="insured" defaultValue={editing.insuredMinor / 100} required />
               </Field>

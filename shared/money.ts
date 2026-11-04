@@ -12,3 +12,11 @@ export function commissionAmount(baseMinor: number, rateBps: number) {
   const amount = (BigInt(Math.abs(baseMinor)) * BigInt(rateBps) + 5000n) / 10000n;
   return Number(amount) * Math.sign(baseMinor);
 }
+
+/** Formats an editable decimal without rounding away incomplete fractional input. */
+export function groupDecimalInput(raw: string) {
+  const [integer, decimal] = raw.split('.');
+  return (
+    integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (decimal === undefined ? '' : `.${decimal}`)
+  );
+}

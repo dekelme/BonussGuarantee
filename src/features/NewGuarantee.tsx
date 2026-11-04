@@ -1,3 +1,10 @@
+import { ReceivedDocumentInput } from '../components/ReceivedDocumentInput';
+import {
+  emptyReceipt,
+  receivedDocumentSchema,
+  type ReceiptDraft,
+} from '../../shared/received-document';
+import { NumberInput } from '../components/NumberInput';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, CircleX, ArrowLeft, ShieldCheck } from 'lucide-react';
 import {
@@ -32,6 +39,8 @@ export function NewGuarantee({
   onSaved: (id: string) => void;
   initial?: Guarantee;
 }) {
+  const [application, setApplication] = useState<ReceiptDraft>(emptyReceipt);
+  const [indexSelection, setIndexSelection] = useState({ series: '', year: '' });
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -89,8 +98,11 @@ export function NewGuarantee({
   } = useApi<{
     draft: {
       id: string;
+      revision: number;
       data: {
         form?: Partial<RequestInput>;
+        application?: ReceiptDraft;
+        indexSelection?: { series: string; year: string };
         facilityChosen?: boolean;
         claimDaysInput?: string;
         alertEdited?: boolean;
@@ -108,7 +120,10 @@ export function NewGuarantee({
     if (restored.current || !savedDraft) return;
     restored.current = true;
     if (!savedDraft.draft) return;
-    const { id, data } = savedDraft.draft;
+    const { id, data, revision } = savedDraft.draft;
+    draftRevision.current = revision;
+    if (data.application) setApplication(data.application);
+    if (data.indexSelection) setIndexSelection(data.indexSelection);
     if (!data || typeof data !== 'object' || !data.form || typeof data.form !== 'object') return;
     setDraftId(id);
     setForm((current) => ({ ...current, ...data.form }));
@@ -117,34 +132,68 @@ export function NewGuarantee({
     setAlertEdited(data.alertEdited === true);
     setDraftRestored(true);
   }, [savedDraft]);
-  async function persistDraft() {
-    if (initial || !draftDirty) return;
-    const revision = Math.max(Date.now(), draftRevision.current + 1);
-    draftRevision.current = revision;
-    await api('/request-form-draft', {
-      id: draftId,
-      revision,
-      data: { form, facilityChosen, claimDaysInput, alertEdited },
-    });
-  }
-  useEffect(() => {
-    if (initial || !draftDirty || draftLoading) return;
-    const timer = window.setTimeout(() => {
-      void persistDraft()
-        .then(() => setDraftError(''))
-        .catch(() => setDraftError('שמירת הטיוטה האוטומטית נכשלה; יש לבדוק חיבור ולנסות שוב.'));
-    }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [
+  const snapshot = JSON.stringify({
     form,
     facilityChosen,
     claimDaysInput,
     alertEdited,
-    draftId,
-    draftDirty,
-    draftLoading,
-    initial,
-  ]);
+    application,
+    indexSelection,
+  });
+  const latest = useRef({ snapshot, draftId, dirty: false });
+  latest.current = { snapshot, draftId, dirty: draftDirty };
+  const acknowledged = useRef('');
+  const inFlight = useRef<Promise<void> | null>(null);
+  const [draftSaving, setDraftSaving] = useState(false);
+  async function persistDraft(): Promise<void> {
+    if (initial || !latest.current.dirty) return;
+    if (inFlight.current) {
+      await inFlight.current;
+      return persistDraft();
+    }
+    const current = latest.current;
+    if (acknowledged.current === current.snapshot) return;
+    const expectedRevision = draftRevision.current;
+    const revision = Math.max(Date.now(), expectedRevision + 1);
+    setDraftSaving(true);
+    const pending = api('/request-form-draft', {
+      id: current.draftId,
+      revision,
+      expectedRevision,
+      data: JSON.parse(current.snapshot),
+    }).then(() => {
+      draftRevision.current = revision;
+      acknowledged.current = current.snapshot;
+      setDraftError('');
+    });
+    inFlight.current = pending;
+    try {
+      await pending;
+    } finally {
+      inFlight.current = null;
+      setDraftSaving(false);
+    }
+    if (latest.current.draftId === current.draftId) await persistDraft();
+  }
+  useEffect(() => {
+    if (initial || !draftDirty || draftLoading) return;
+    const timer = window.setTimeout(() => {
+      void persistDraft().catch((e: Error) => setDraftError(e.message));
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [snapshot, draftId, draftDirty, draftLoading, initial]);
+  useEffect(() => {
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (initial || !latest.current.dirty || acknowledged.current === latest.current.snapshot)
+        return;
+      void persistDraft().catch(() => undefined);
+      // Large uploaded files exceed the browser's keepalive quota: prevent silent loss.
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    return () => window.removeEventListener('beforeunload', beforeUnload);
+  }, [initial]);
   async function closeForm() {
     try {
       await persistDraft();
@@ -155,7 +204,12 @@ export function NewGuarantee({
   }
   async function discardDraft() {
     try {
+      await persistDraft();
       await api('/request-form-draft/discard', { id: draftId });
+      setApplication(emptyReceipt());
+      setIndexSelection({ series: '', year: '' });
+      draftRevision.current = 0;
+      acknowledged.current = '';
       setForm(emptyForm.current);
       setDraftId(crypto.randomUUID());
       setFacilityChosen(false);
@@ -231,6 +285,10 @@ export function NewGuarantee({
       setError(valid.error.issues.map((i) => i.message).join(' · '));
       return;
     }
+    if (!initial && !receivedDocumentSchema.safeParse(application).success) {
+      setError('יש לצרף בקשה חתומה שהתקבלה מהלקוח, להזין פרטי חתימה ולאמת אותה');
+      return;
+    }
     if (step === 0) {
       setStep(1);
       return;
@@ -241,15 +299,17 @@ export function NewGuarantee({
     }
     setBusy(true);
     try {
+      await persistDraft();
       const result = await api<{ id: string }>(
         initial ? `/guarantees/${initial.id}/draft` : '/guarantees',
         {
           ...form,
-          ...(!initial ? { formDraftId: draftId } : {}),
+          ...(!initial ? { formDraftId: draftId, application } : {}),
           standaloneTerms: !form.facilityId ? terms : undefined,
           ...(initial ? { version: initial.version } : {}),
         },
       );
+      latest.current.dirty = false;
       onSaved(result.id);
     } catch (e) {
       setError((e as Error).message);
@@ -320,8 +380,27 @@ export function NewGuarantee({
                 </button>
               </p>
             )}
+            {!initial && draftDirty && (
+              <p role="status">
+                {draftSaving
+                  ? 'שומר טיוטה…'
+                  : draftError
+                    ? 'הטיוטה טרם נשמרה'
+                    : 'טיוטה נשמרת אוטומטית'}
+              </p>
+            )}
             {step === 0 ? (
               <>
+                {!initial && (
+                  <ReceivedDocumentInput
+                    title="טופס הבקשה החתום שהתקבל מהלקוח"
+                    value={application}
+                    onChange={(value) => {
+                      setDraftDirty(true);
+                      setApplication(value);
+                    }}
+                  />
+                )}
                 <div className="form-section-title">החברה והמסגרת</div>
                 <div className="form-grid">
                   <Field label="הלקוח / בעל המסגרת *">
@@ -380,40 +459,6 @@ export function NewGuarantee({
                         ))}
                     </select>
                   </Field>
-                  {[0, 1].map((index) => (
-                    <Field key={index} label={`מוטב נוסף ${index + 1} (רשות)`}>
-                      <select
-                        disabled={!!initial || (index === 1 && !form.additionalBeneficiaryIds?.[0])}
-                        value={form.additionalBeneficiaryIds?.[index] ?? ''}
-                        onChange={(e) => {
-                          const ids = [...(form.additionalBeneficiaryIds ?? [])];
-                          ids[index] = e.target.value;
-                          set(
-                            'additionalBeneficiaryIds',
-                            index === 0 && !ids[0] ? [] : ids.filter(Boolean),
-                          );
-                        }}
-                      >
-                        <option value="">ללא מוטב נוסף</option>
-                        {directory.beneficiaries
-                          .filter((b) => b.active !== 0)
-                          .map((b) => (
-                            <option
-                              key={b.id}
-                              value={b.id}
-                              disabled={
-                                b.id === form.beneficiaryId ||
-                                form.additionalBeneficiaryIds?.some(
-                                  (id, i) => i !== index && id === b.id,
-                                )
-                              }
-                            >
-                              {b.name}
-                            </option>
-                          ))}
-                      </select>
-                    </Field>
-                  ))}
                   {!initial && (
                     <div className="full-width">
                       <button
@@ -577,6 +622,40 @@ export function NewGuarantee({
                       </button>
                     </div>
                   )}
+                  {[0, 1].map((index) => (
+                    <Field key={index} label={`מוטב נוסף ${index + 1} (רשות)`}>
+                      <select
+                        disabled={!!initial || (index === 1 && !form.additionalBeneficiaryIds?.[0])}
+                        value={form.additionalBeneficiaryIds?.[index] ?? ''}
+                        onChange={(e) => {
+                          const ids = [...(form.additionalBeneficiaryIds ?? [])];
+                          ids[index] = e.target.value;
+                          set(
+                            'additionalBeneficiaryIds',
+                            index === 0 && !ids[0] ? [] : ids.filter(Boolean),
+                          );
+                        }}
+                      >
+                        <option value="">ללא מוטב נוסף</option>
+                        {directory.beneficiaries
+                          .filter((b) => b.active !== 0)
+                          .map((b) => (
+                            <option
+                              key={b.id}
+                              value={b.id}
+                              disabled={
+                                b.id === form.beneficiaryId ||
+                                form.additionalBeneficiaryIds?.some(
+                                  (id, i) => i !== index && id === b.id,
+                                )
+                              }
+                            >
+                              {b.name}
+                            </option>
+                          ))}
+                      </select>
+                    </Field>
+                  ))}
                 </div>
                 <div className="form-section-title">סכום ותקופת הערבות</div>
                 <div className="form-grid">
@@ -589,18 +668,24 @@ export function NewGuarantee({
                       placeholder="0.00"
                     />
                   </Field>
-                  <Field label="בסיס הצמדה">
+                  <div className="field">
+                    <span>בסיס הצמדה</span>
                     {initial ? (
                       <small>רכיבי ההצמדה הקיימים נשמרים; שינוי מתבצע בכרטיס הבקשה.</small>
                     ) : (
                       <IndexBasePicker
+                        selection={indexSelection}
+                        onSelectionChange={(value) => {
+                          setDraftDirty(true);
+                          setIndexSelection(value);
+                        }}
                         value={form.initialIndexBaseId ?? null}
                         indices={indices}
                         onChange={(id) => set('initialIndexBaseId', id)}
                       />
                     )}
                     {indicesError && <small>לא ניתן לטעון מדדים: {indicesError}</small>}
-                  </Field>
+                  </div>
                   <Field label="תחילת תוקף *">
                     <input
                       required
@@ -620,9 +705,9 @@ export function NewGuarantee({
                     />
                   </Field>
                   <Field label="ימי חילוט *">
-                    <input
+                    <NumberInput
                       required
-                      type="number"
+
                       min="0"
                       max="365"
                       value={claimDaysInput}
@@ -686,8 +771,7 @@ export function NewGuarantee({
                         ] as const
                       ).map(([key, label, scale]) => (
                         <Field key={key} label={label}>
-                          <input
-                            type="number"
+                          <NumberInput
                             min="0"
                             step="0.01"
                             disabled={!!initial}
@@ -707,7 +791,10 @@ export function NewGuarantee({
                 )}
                 <div className="form-section-title">פרטים משלימים</div>
                 <div className="form-grid">
-                  <Field label="מספר הזמנה / חוזה">
+                  <Field
+                    label="מספר הזמנה / חוזה"
+                    hint="רשות: מספר ההסכם או ההזמנה של העסקה, לצורך זיהוי ומילוי המסמכים."
+                  >
                     <input
                       value={form.contractNumber}
                       onChange={(e) => set('contractNumber', e.target.value)}
@@ -846,6 +933,7 @@ export function NewGuarantee({
           onSaved={async (id) => {
             const updated = await api<Bootstrap>('/bootstrap');
             setDirectory(updated);
+            setDraftDirty(true);
             if (id)
               setForm((current) =>
                 addingEntity === 'companies'

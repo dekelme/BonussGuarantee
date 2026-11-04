@@ -1,3 +1,4 @@
+import { NumberInput } from '../components/NumberInput';
 import { useState, type FormEvent } from 'react';
 import { guaranteeTypes, type Facility } from '../../shared/domain';
 import type { PricingRule } from '../../shared/pricing';
@@ -124,8 +125,7 @@ export function PricingRules({
               ).map(([key, label, scale]) => (
                 <label key={key}>
                   {label}
-                  <input
-                    type="number"
+                  <NumberInput
                     value={r[key] / scale}
                     min={0}
                     step={scale === 100 ? '.01' : '1'}
@@ -243,8 +243,7 @@ export function PricingRules({
                 </label>
                 <label>
                   שיעור עמלת מסמכים %
-                  <input
-                    type="number"
+                  <NumberInput
                     step="0.01"
                     min="0"
                     max="100"

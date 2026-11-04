@@ -1,10 +1,11 @@
+import { readDocumentFile } from '../lib/document-upload';
+import { NumberInput } from '../components/NumberInput';
 import { useState, type FormEvent } from 'react';
 import { ExternalLink, FileText, Plus } from 'lucide-react';
 import type { DocumentLink } from '../../shared/domain';
 import { api } from '../lib/api';
 import { datetime } from '../lib/format';
 import { Empty, ErrorBox, Field } from '../components/ui';
-import { DOCX_MIME, MAX_DOCUMENT_BYTES } from '../../shared/document-workflow';
 import { amendmentDocumentKinds } from '../../shared/amendments';
 import { ResourceReference } from '../components/ResourceReference';
 
@@ -57,19 +58,8 @@ export function DocumentsPanel({
       let upload: { base64: string; mime: string } | undefined;
       if (mode === 'file') {
         if (!(file instanceof File) || !file.size) throw new Error('יש לבחור קובץ');
-        if (file.size > MAX_DOCUMENT_BYTES)
-          throw new Error('קובץ עד 1MB; לקובץ גדול יותר ניתן להזין קישור או נתיב רשת');
-        const mime = file.name.toLowerCase().endsWith('.docx')
-          ? DOCX_MIME
-          : file.name.toLowerCase().endsWith('.pdf')
-            ? 'application/pdf'
-            : '';
-        if (!mime) throw new Error('ניתן להעלות PDF או DOCX בלבד');
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        let raw = '';
-        for (let offset = 0; offset < bytes.length; offset += 8192)
-          raw += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-        upload = { base64: btoa(raw), mime };
+        const { base64, mime } = await readDocumentFile(file);
+        upload = { base64, mime };
       }
       await api(mode === 'file' ? '/documents/upload' : '/documents', {
         entityId,
@@ -140,7 +130,7 @@ export function DocumentsPanel({
               </Field>
             )}
             <Field label="גרסה">
-              <input name="version" type="number" min={1} step={1} defaultValue={1} required />
+              <NumberInput name="version" min={1} step={1} defaultValue={1} required />
             </Field>
             <Field label="הערה">
               <textarea name="notes" maxLength={2000} rows={2} />

@@ -1,3 +1,4 @@
+import { NumberInput } from '../components/NumberInput';
 import { useQueryState } from '../lib/query-state';
 import { useState, type FormEvent } from 'react';
 import { can, guaranteeTypes, type Bootstrap, type Fronter } from '../../shared/domain';
@@ -183,14 +184,7 @@ export function Numbering() {
             ))}
             <label>
               מספר ספרות לפחות
-              <input
-                type="number"
-                name="digits"
-                min={3}
-                max={12}
-                defaultValue={data?.digits}
-                required
-              />
+              <NumberInput name="digits" min={3} max={12} defaultValue={data?.digits} required />
             </label>
             <label>
               נימוק לשינוי
@@ -306,8 +300,7 @@ function FronterFields({ value }: { value?: Fronter }) {
         <MoneyInput name="limit" defaultValue={(value?.limitMinor ?? 0) / 100} required />
       </Field>
       <Field label="עמלה שנתית %">
-        <input
-          type="number"
+        <NumberInput
           name="rate"
           min="0"
           max="100"

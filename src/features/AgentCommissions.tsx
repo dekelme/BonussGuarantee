@@ -1,3 +1,4 @@
+import { NumberInput } from '../components/NumberInput';
 import { ResourceReference } from '../components/ResourceReference';
 import { useState, type FormEvent } from 'react';
 import type { Agent, CommissionEntry, Referral } from '../../shared/agents';
@@ -330,8 +331,7 @@ function CollectionForm({
           <Field
             label={refund ? 'סכום שהוחזר ללקוח, לפני מע״מ ₪ *' : 'עמלת ערבות שנגבתה, לפני מע״מ ₪ *'}
           >
-            <input
-              type="number"
+            <NumberInput
               min="0.01"
               step="0.01"
               max="10000000000"
@@ -350,8 +350,7 @@ function CollectionForm({
             />
           </Field>
           <Field label="שיעור מע״מ על עמלת הסוכן % *">
-            <input
-              type="number"
+            <NumberInput
               required
               min="0"
               max="100"

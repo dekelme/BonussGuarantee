@@ -1,3 +1,4 @@
+import { NumberInput } from '../components/NumberInput';
 import { useState, type FormEvent } from 'react';
 import type { Bootstrap, Company } from '../../shared/domain';
 import { companySchema, guaranteeTypes, today } from '../../shared/domain';
@@ -192,20 +193,20 @@ export function EntityForm({
                     <MoneyInput name="max" required min="1" />
                   </Field>
                   <Field label="תקופה מקסימלית בימים">
-                    <input
+                    <NumberInput
                       name="maxDays"
                       required
-                      type="number"
+
                       min="1"
                       max="3650"
                       defaultValue={1095}
                     />
                   </Field>
                   <Field label="שיעור עמלה שנתי (%)">
-                    <input
+                    <NumberInput
                       name="rate"
                       required
-                      type="number"
+
                       min="0"
                       max="100"
                       step="0.01"
@@ -222,10 +223,10 @@ export function EntityForm({
                     <MoneyInput name="docFee" required min="0" defaultValue={150} />
                   </Field>
                   <Field label="מע״מ (%)" hint="פרמטר תמחור ארגוני; יש לאשר לפני שימוש">
-                    <input
+                    <NumberInput
                       name="vat"
                       required
-                      type="number"
+
                       min="0"
                       max="100"
                       step="0.01"

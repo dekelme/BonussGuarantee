@@ -1,0 +1,106 @@
+import { requestSchema, validateFacility, type Guarantee } from '../shared/domain';
+import type { ReviewState } from '../shared/reviews';
+import type { WorkflowCheck, WorkflowChecklist } from '../shared/workflow-checklist';
+import { getFacility } from './db';
+import { getIssuanceReadiness } from './issuance';
+import { getDocumentProfile } from './document-workflow';
+
+/** Uses the same live views and facility checks as the transition guards. No inferred signatures. */
+export async function getWorkflowChecklist(
+  db: D1Database,
+  g: Guarantee,
+  reviews: ReviewState,
+): Promise<WorkflowChecklist> {
+  if (!['draft', 'approval', 'payment', 'ready'].includes(g.status))
+    return { items: [], readyToIssue: false };
+  const [facility, issuance, profile, signatures, creator, flags] = await Promise.all([
+    getFacility(db, g.facilityId),
+    getIssuanceReadiness(db, g.id),
+    getDocumentProfile(db, g.id),
+    db
+      .prepare('SELECT DISTINCT kind FROM current_customer_signatures WHERE requestId=?')
+      .bind(g.id)
+      .all<{ kind: string }>(),
+    db
+      .prepare('SELECT name FROM users WHERE id=?')
+      .bind(g.createdBy ?? '')
+      .first<{ name: string }>(),
+    db
+      .prepare('SELECT customerWorkflow FROM requests WHERE id=?')
+      .bind(g.id)
+      .first<{ customerWorkflow: number }>(),
+  ]);
+  const operator = creator?.name ?? 'תפעול';
+  const items: WorkflowCheck[] = [];
+  const add = (
+    id: string,
+    label: string,
+    done: boolean,
+    owner: string,
+    target: WorkflowCheck['target'],
+    detail = '',
+  ) => items.push({ id, label, done, owner, target, detail });
+  if (flags?.customerWorkflow) {
+    for (const [kind, label] of [
+      ['request', 'בקשה חתומה מהלקוח'],
+      ['draft', 'נוסח שאושר בחתימת הלקוח'],
+      ['fees', 'נספח עמלות חתום'],
+      ...(profile.data.assignmentRequired ? [['assignment', 'המחאת זכות חתומה']] : []),
+    ])
+      add(
+        kind,
+        label,
+        signatures.results.some((s) => s.kind === kind),
+        operator,
+        'documents',
+        'נדרשת חתימה תקפה לתנאים ולגרסת המסמך הנוכחיים',
+      );
+  }
+  const parsed = requestSchema.safeParse(g);
+  const failures =
+    facility && parsed.success
+      ? validateFacility(parsed.data, facility, g.status === 'draft' ? 0 : g.principalMinor).filter(
+          (check) => !check.pass,
+        )
+      : [{ label: 'פרטי מסגרת או בקשה חסרים' }];
+  add(
+    'facility',
+    'עמידה בתנאי המסגרת ובאישור הוועדה',
+    failures.length === 0,
+    'מנהל עסקי',
+    'facility',
+    failures.map((f) => f.label).join(' · '),
+  );
+  if (facility?.committeeRequired && facility.committee?.restrictions.trim())
+    add(
+      'committee',
+      'בדיקת מגבלות ועדה',
+      g.committeeApprovalId === facility.committee.id && !!g.committeeReviewReference,
+      'מנהל עסקי',
+      'action',
+      facility.committee.restrictions,
+    );
+  add('submission', 'הגשת הבקשה לאישור', g.status !== 'draft', operator, 'action');
+  add(
+    'reviews',
+    'בדיקות חיתום ומשפט שנדרשו',
+    !!reviews.ready,
+    reviews.tasks
+      .filter((t) => !t.decision)
+      .map((t) => t.assigneeName)
+      .join(', ') || 'חיתום / משפטי',
+    'reviews',
+    !reviews.current && reviews.roundId ? 'התנאים או הנוסח השתנו; נדרש סבב בדיקה מעודכן' : '',
+  );
+  add(
+    'approval',
+    'אישור עסקי',
+    g.status === 'payment' || g.status === 'ready',
+    'מאשר / מנהל',
+    'action',
+  );
+  add('payment', 'תיעוד תשלום', g.status === 'ready', operator, 'action');
+  add('wording', 'אישור נוסח להנפקה', !!issuance?.wordingApproved, 'מאשר / מנהל', 'issuance');
+  add('evidence', 'אסמכתת הנפקה ומסמך חתום מהפרונטר', !!issuance?.evidenceId, operator, 'issuance');
+  return { items, readyToIssue: g.status === 'ready' && items.every((item) => item.done) };
+}

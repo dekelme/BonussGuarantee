@@ -114,7 +114,13 @@ async function prepareExternalIssuance(id: string, operator: string, approver: s
         name: kind,
         kind,
         url: 'https://example.test/document',
-        version: 1,
+        version: Number(
+          db
+            .prepare(
+              "SELECT COALESCE(MAX(version),0)+1 n FROM documents WHERE entityType='guarantee' AND entityId=? AND kind=?",
+            )
+            .get(id, kind)?.n,
+        ),
         notes: 'Test document',
       },
       operator,
@@ -179,6 +185,12 @@ async function prepareExternalIssuance(id: string, operator: string, approver: s
   return { draftId, reviewId, signedId, version };
 }
 const input = {
+  application: {
+    reference: 'https://example.test/signed-application.pdf',
+    signerName: 'Test customer',
+    signedOn: today(),
+    verified: true,
+  },
   industrySector: 'בינוי ונדל״ן',
   companyId: 'c',
   facilityId: 'f',
@@ -3696,5 +3708,131 @@ describe('automatic request form drafts', () => {
         }
       ).draft,
     ).toBeNull();
+  });
+});
+
+describe('client document verification audit', () => {
+  it('requires a signed application and explicit claim days before allocating capacity', async () => {
+    const operator = await login('operator');
+    for (const patch of [
+      { application: undefined },
+      { claimDays: undefined },
+      { application: { ...input.application, verified: false } },
+      { application: { ...input.application, signedOn: '2099-01-01' } },
+    ]) {
+      expect((await request('/guarantees', { ...input, ...patch }, operator)).status).toBe(422);
+    }
+    expect(db.prepare('SELECT count(*) n FROM requests').get()?.n).toBe(0);
+    expect(db.prepare('SELECT count(*) n FROM documents').get()?.n).toBe(0);
+    expect((await request('/guarantees', input, await login('viewer'))).status).toBe(403);
+  });
+  it('receives an uploaded application atomically and keeps signatures and file bytes private', async () => {
+    const operator = await login('operator');
+    const file = {
+      name: 'signed.pdf',
+      mime: 'application/pdf',
+      base64: Buffer.from('%PDF-1.4\nQA document\n%%EOF').toString('base64'),
+    };
+    const bad = await request(
+      '/guarantees',
+      {
+        ...input,
+        application: {
+          ...input.application,
+          reference: '',
+          file: { ...file, base64: Buffer.from('not a PDF').toString('base64') },
+        },
+      },
+      operator,
+    );
+    expect(bad.status).toBe(422);
+    expect(db.prepare('SELECT count(*) n FROM requests').get()?.n).toBe(0);
+    const response = await request(
+      '/guarantees',
+      { ...input, application: { ...input.application, reference: '', file } },
+      operator,
+    );
+    expect(response.status, await response.clone().text()).toBe(201);
+    const { id } = (await response.json()) as { id: string };
+    const signature = db
+      .prepare("SELECT * FROM current_customer_signatures WHERE requestId=? AND kind='request'")
+      .get(id)!;
+    expect(signature.signerName).toBe('Test customer');
+    expect(
+      db
+        .prepare('SELECT size FROM document_files WHERE documentId=?')
+        .get(signature.documentId as string)?.size,
+    ).toBe(Buffer.from(file.base64, 'base64').length);
+    expect((await request(`/documents/${signature.documentId}/file`)).status).toBe(401);
+    expect(
+      (await request(`/documents/${signature.documentId}/file`, undefined, operator)).status,
+    ).toBe(200);
+    expect(
+      JSON.stringify(db.prepare('SELECT * FROM events WHERE entityId=?').all(id)),
+    ).not.toContain(file.base64);
+    const details = (await (await request(`/guarantees/${id}`, undefined, operator)).json()) as {
+      workflow: { readyToIssue: boolean; items: { id: string; done: boolean }[] };
+    };
+    expect(details.workflow.readyToIssue).toBe(false);
+    expect(details.workflow.items.find((i) => i.id === 'request')?.done).toBe(true);
+    expect(details.workflow.items.find((i) => i.id === 'draft')?.done).toBe(false);
+  });
+  it('receives signed wording without bypassing review, rejects a stale request and exposes current blockers', async () => {
+    const operator = await login('operator');
+    const created = await request('/guarantees', input, operator);
+    const { id } = (await created.json()) as { id: string };
+    const received = await request(
+      `/guarantees/${id}/received-wording`,
+      { version: 1, receipt: input.application },
+      operator,
+    );
+    expect(received.status, await received.clone().text()).toBe(201);
+    expect(
+      db
+        .prepare(
+          "SELECT count(*) n FROM current_customer_signatures WHERE requestId=? AND kind='draft'",
+        )
+        .get(id)?.n,
+    ).toBe(1);
+    expect(
+      db.prepare('SELECT wordingApproved FROM issuance_readiness WHERE requestId=?').get(id)
+        ?.wordingApproved,
+    ).toBe(0);
+    const count = db.prepare('SELECT count(*) n FROM documents').get()?.n;
+    expect(
+      (
+        await request(
+          `/guarantees/${id}/received-wording`,
+          { version: 99, receipt: input.application },
+          operator,
+        )
+      ).status,
+    ).toBe(409);
+    expect(db.prepare('SELECT count(*) n FROM documents').get()?.n).toBe(count);
+  });
+  it('detects concurrent autosave conflicts and does not claim a discarded draft was saved', async () => {
+    const operator = await login('operator'),
+      manager = await login('manager');
+    const id = crypto.randomUUID();
+    const save = (revision: number, expectedRevision: number, cookie = operator) =>
+      request(
+        '/request-form-draft',
+        { id, revision, expectedRevision, data: { form: { notes: String(revision) } } },
+        cookie,
+      );
+    expect((await save(1, 0)).status).toBe(200);
+    expect((await save(2, 1, manager)).status).toBe(409);
+    expect((await save(2, 1)).status).toBe(200);
+    expect((await save(3, 1)).status).toBe(409);
+    expect(
+      JSON.parse(
+        String(db.prepare('SELECT dataJson FROM request_form_drafts WHERE id=?').get(id)?.dataJson),
+      ).form.notes,
+    ).toBe('2');
+    await request('/request-form-draft/discard', { id }, operator);
+    expect((await save(4, 2)).status).toBe(409);
+    expect(
+      db.prepare('SELECT dataJson FROM request_form_drafts WHERE id=?').get(id)?.dataJson,
+    ).toBe('{}');
   });
 });

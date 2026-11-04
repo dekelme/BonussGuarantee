@@ -1,3 +1,4 @@
+import { NumberInput } from '../components/NumberInput';
 import { ResourceReference } from '../components/ResourceReference';
 import { updateView, useQueryState } from '../lib/query-state';
 import { useState, type FormEvent } from 'react';
@@ -286,9 +287,9 @@ function AgentForm({
             </Field>
           ))}
           <Field label="עמלה ראשונה %">
-            <input
+            <NumberInput
               name="initialRate"
-              type="number"
+
               min="0"
               max="100"
               step="0.01"
@@ -297,9 +298,9 @@ function AgentForm({
             />
           </Field>
           <Field label="עמלת חידוש %">
-            <input
+            <NumberInput
               name="renewalRate"
-              type="number"
+
               min="0"
               max="100"
               step="0.01"
@@ -308,9 +309,9 @@ function AgentForm({
             />
           </Field>
           <Field label="חלון חידושים בחודשים">
-            <input
+            <NumberInput
               name="renewalMonths"
-              type="number"
+
               min="0"
               max="120"
               step="1"

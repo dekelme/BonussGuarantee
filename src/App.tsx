@@ -302,7 +302,7 @@ export default function App() {
           onClose={() => setNewRequest(false)}
           onSaved={(id) => {
             setNewRequest(false);
-            setSelected(id);
+            updateView({ guarantee: id, 'guarantee.tab': 'workflow' }, 'push');
             refresh();
           }}
         />

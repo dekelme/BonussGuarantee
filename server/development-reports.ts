@@ -3,7 +3,12 @@ import type { AppContext } from './http';
 import { deny, requirePermission } from './http';
 import { eventStatement, versionedStatements } from './db';
 import { today } from '../shared/domain';
-import { creditClasses, creditConversion, type CreditRow } from '../shared/credit-conversion';
+import {
+  isSelectableCreditClass,
+  creditConversionMissingReason,
+  creditConversion,
+  type CreditRow,
+} from '../shared/credit-conversion';
 import { z } from 'zod';
 export const developmentReports = new Hono<AppContext>();
 developmentReports.get('/analytics/fronters', async (c) => {
@@ -30,6 +35,10 @@ developmentReports.get('/reports/credit-conversion', async (c) => {
     .all<Omit<CreditRow, 'convertedMinor'>>();
   const rows = data.results.map((r) => ({
     ...r,
+    missingReason:
+      r.insuredMinor > r.exposureMinor
+        ? 'סכום הכיסוי עולה על החשיפה'
+        : creditConversionMissingReason(r.creditClass, r.insuredMinor),
     convertedMinor:
       r.insuredMinor > r.exposureMinor
         ? null
@@ -66,7 +75,7 @@ developmentReports.post('/credit-conversion/:kind/:id', async (c) => {
   const x = z
     .object({
       version: z.number().int().positive(),
-      creditClass: z.string().refine((s) => Object.hasOwn(creditClasses, s) && s !== 'tender'),
+      creditClass: z.string().refine(isSelectableCreditClass),
       insuredMinor: z.number().int().nonnegative().default(0),
       reason: z.string().trim().min(3).max(2000),
     })

@@ -1,0 +1,12 @@
+export interface WorkflowCheck {
+  id: string;
+  label: string;
+  done: boolean;
+  owner: string;
+  detail: string;
+  target: 'documents' | 'reviews' | 'issuance' | 'facility' | 'action' | 'details';
+}
+export interface WorkflowChecklist {
+  items: WorkflowCheck[];
+  readyToIssue: boolean;
+}

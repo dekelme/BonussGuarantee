@@ -1,4 +1,6 @@
 import { ResourceReference } from '../components/ResourceReference';
+import { ReceivedDocumentInput } from '../components/ReceivedDocumentInput';
+import { emptyReceipt, type ReceiptDraft } from '../../shared/received-document';
 import { useState, type FormEvent } from 'react';
 import { can, today, type Guarantee, type User, type DocumentLink } from '../../shared/domain';
 import {
@@ -42,6 +44,8 @@ export function DocumentWorkflowPanel({
     [failure, setFailure] = useState(''),
     [dirty, setDirty] = useState(false),
     [signatureKind, setSignatureKind] = useState<TemplateKind>();
+  const [receivingWording, setReceivingWording] = useState(false);
+  const [wordingReceipt, setWordingReceipt] = useState<ReceiptDraft>(emptyReceipt);
   const editable = can(user.role, 'write');
   const legalLocked = ['active', 'expired', 'claimed', 'returned'].includes(g.status);
   async function run(action: () => Promise<unknown>) {
@@ -173,6 +177,46 @@ export function DocumentWorkflowPanel({
         </p>
       )}
       <ErrorBox message={failure} />
+      {editable && !legalLocked && (
+        <>
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy || dirty}
+            onClick={() => setReceivingWording(!receivingWording)}
+          >
+            {receivingWording ? 'סגירת קליטת הנוסח' : 'קליטת נוסח מאושר וחתום מהלקוח'}
+          </button>
+          {receivingWording && (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(async () => {
+                  await api(`/guarantees/${g.id}/received-wording`, {
+                    version: g.version,
+                    receipt: wordingReceipt,
+                  });
+                  setReceivingWording(false);
+                  setWordingReceipt(emptyReceipt());
+                });
+              }}
+            >
+              <ReceivedDocumentInput
+                title="נוסח הערבות שהלקוח אישר בחתימה"
+                value={wordingReceipt}
+                onChange={setWordingReceipt}
+              />
+              <p className="form-note">
+                הקליטה מתעדת את אישור הלקוח. אישור עסקי/משפטי והמסמך המחייב מהפרונטר נבדקים בנפרד
+                לפני ההנפקה.
+              </p>
+              <button className="button primary" disabled={busy || dirty}>
+                שמירת הנוסח ואימות החתימה
+              </button>
+            </form>
+          )}
+        </>
+      )}
       <div className="table-scroll">
         <table>
           <thead>

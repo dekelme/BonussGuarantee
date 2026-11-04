@@ -4,7 +4,12 @@ import { guaranteeTypes, statuses, type Guarantee, type Facility } from '../../s
 import { actualUtilization, committedUtilization } from '../../shared/facility-view';
 import { releaseEligibleOn } from '../../shared/release';
 import type { CommissionEntry } from '../../shared/agents';
-import { creditClasses, type CreditClass, type CreditReport } from '../../shared/credit-conversion';
+import {
+  creditClasses,
+  isSelectableCreditClass,
+  type CreditClass,
+  type CreditReport,
+} from '../../shared/credit-conversion';
 import trackingTemplate from '../../shared/tracking-template.json';
 export async function exportTracking(data: { rows: (string | number | null)[][]; asOf: string }) {
   const workbook = new ExcelJS.Workbook();
@@ -76,7 +81,7 @@ export async function exportCreditConversion(data: CreditReport) {
     { header: 'סיווג', key: 'classification', width: 55 },
     { header: 'מקדם %', key: 'rate', width: 15 },
     { header: 'חשיפה בש״ח', key: 'exposure', width: 22 },
-    { header: 'כיסוי ביטוחי מוכר בש״ח (10%)', key: 'insured', width: 30 },
+    { header: 'כיסוי ביטוחי מדווח בש״ח', key: 'insured', width: 30 },
     { header: 'לאחר המרה בש״ח', key: 'converted', width: 22 },
     { header: 'מצב סיווג', key: 'status', width: 22 },
     { header: 'מקור', key: 'source', width: 60 },
@@ -87,15 +92,14 @@ export async function exportCreditConversion(data: CreditReport) {
       asOf: data.asOf,
       kind: r.kind === 'facility' ? 'יתרת מסגרת לא מנוצלת' : 'ערבות',
       classification: creditClasses[r.creditClass as CreditClass]?.name ?? 'לא סווג',
-      rate:
-        r.creditClass !== 'tender' && creditClasses[r.creditClass as CreditClass]?.bps !== undefined
-          ? creditClasses[r.creditClass as CreditClass].bps / 100
-          : null,
+      rate: isSelectableCreditClass(r.creditClass)
+        ? creditClasses[r.creditClass as CreditClass].bps / 100
+        : null,
       exposure: r.exposureMinor / 100,
       insured: r.insuredMinor / 100,
       converted: r.convertedMinor === null ? null : r.convertedMinor / 100,
-      status: r.convertedMinor === null ? 'דורש סיווג / תיקון' : 'סווג',
-      source: 'עמוד 9 שסופק; המרה בלבד, דרישת הון מלאה ממתינה לפרמטרים ממחלקת הכספים',
+      status: r.convertedMinor === null ? (r.missingReason ?? 'דורש סיווג / תיקון') : 'המרה חלקית',
+      source: 'עמוד 9 שסופק; חישוב חלקי בלבד. נוסחת הון, ריכוזיות וביטוח ממתינים לכספים',
     });
   sheet.addRow({
     name: 'סך חשיפה מסווגת',

@@ -1,3 +1,4 @@
+import { NumberInput } from '../components/NumberInput';
 import { ResourceReference } from '../components/ResourceReference';
 import { facilityStatuses, effectiveFacilityStatus } from '../../shared/facility-status';
 import { useQueryState } from '../lib/query-state';
@@ -455,9 +456,9 @@ function FacilityEditor({
             {name.endsWith('Minor') ? (
               <MoneyInput name={name} defaultValue={value} required />
             ) : (
-              <input
+              <NumberInput
                 name={name}
-                type="number"
+
                 min="0"
                 step={name === 'maxDays' ? '1' : '.01'}
                 defaultValue={value}
@@ -574,16 +575,22 @@ function RecordForm({
           <div className="form-grid">
             {fields.map(([name, label, type]) => (
               <Field key={name} label={label}>
-                <input
-                  name={name}
-                  type={type}
-                  list={
-                    kind === 'collateral' && name === 'kind' ? 'collateral-kind-options' : undefined
-                  }
-                  required={!['notes', 'restrictions'].includes(name)}
-                  min="0"
-                  step={type === 'number' ? '.01' : undefined}
-                />
+                {type === 'number' ? (
+                  <NumberInput name={name} required min="0" step=".01" />
+                ) : (
+                  <input
+                    name={name}
+                    type={type}
+                    list={
+                      kind === 'collateral' && name === 'kind'
+                        ? 'collateral-kind-options'
+                        : undefined
+                    }
+                    required={!['notes', 'restrictions'].includes(name)}
+                    min="0"
+                    step={type === 'number' ? '.01' : undefined}
+                  />
+                )}
                 {kind === 'collateral' && name === 'kind' && (
                   <datalist id="collateral-kind-options">
                     <option value="המחאת זכות" />

@@ -1,3 +1,4 @@
+import { NumberInput } from './NumberInput';
 import {
   facilityStatuses,
   facilityStatusFilterSchema,
@@ -145,8 +146,7 @@ export function FacilityRegister({
       <div className="utilization-thresholds">
         <label>
           סף אזהרה %{' '}
-          <input
-            type="number"
+          <NumberInput
             min="1"
             max="100"
             value={warning}
@@ -155,8 +155,7 @@ export function FacilityRegister({
         </label>
         <label>
           סף קריטי %{' '}
-          <input
-            type="number"
+          <NumberInput
             min={warning}
             max="100"
             value={danger}

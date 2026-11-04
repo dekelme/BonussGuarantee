@@ -1,3 +1,4 @@
+import { groupDecimalInput } from '../../shared/money';
 import { useEffect, useState, type ComponentProps } from 'react';
 
 /** Currency form values stay numeric; grouping is a presentation concern only. */
@@ -35,9 +36,7 @@ export function MoneyInput({
       );
   }, [value, showZero]);
   const raw = internal;
-  const parts = raw.split('.');
-  const display =
-    parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (parts.length > 1 ? `.${parts[1]}` : '');
+  const display = groupDecimalInput(raw);
   return (
     <input
       {...props}

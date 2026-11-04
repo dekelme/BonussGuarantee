@@ -1,3 +1,6 @@
+import { prepareDocumentFile } from './document-files';
+import { receivedDocumentSchema } from '../shared/received-document';
+import { receivedDocumentStatements } from './received-document';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { Buffer } from 'node:buffer';
@@ -12,7 +15,7 @@ import {
 import { today, dayCount } from '../shared/domain';
 import { eventStatement, getGuarantee, guardedStatements, versionedStatements } from './db';
 import { deny, requirePermission, type AppContext } from './http';
-import { fillTemplate, templateHash, validateDocument } from './document-templates';
+import { fillTemplate, templateHash } from './document-templates';
 
 import { documentFields } from './document-fields';
 export const documentWorkflow = new Hono<AppContext>();
@@ -295,14 +298,6 @@ documentWorkflow.post('/documents/upload', async (c) => {
         .regex(/^[A-Za-z0-9+/]+={0,2}$/),
     })
     .parse(await c.req.json());
-  let bytes: Buffer;
-  try {
-    bytes = await validateDocument(x.base64, x.mime);
-  } catch {
-    deny('קובץ לא תקין; ניתן להעלות PDF או DOCX ללא מאקרו', 422);
-  }
-  if (!bytes.length || bytes.length > MAX_DOCUMENT_BYTES)
-    deny('גודל קובץ מרבי הוא 1MB; אפשר לקשר קובץ גדול ב־HTTPS', 422);
   if (
     !(await c.env.DB.prepare(
       'SELECT id FROM ' +
@@ -319,22 +314,18 @@ documentWorkflow.post('/documents/upload', async (c) => {
     deny('הרשומה לא נמצאה', 404);
   const id = crypto.randomUUID(),
     url = '/api/documents/' + id + '/file';
-  const sha256 = Buffer.from(
-    await crypto.subtle.digest('SHA-256', Uint8Array.from(bytes)),
-  ).toString('hex');
+  const uploaded = await prepareDocumentFile(c.env.DB, id, x);
   await c.env.DB.batch([
     c.env.DB.prepare(
       'INSERT INTO documents(id,entityType,entityId,name,kind,url,version,actor,notes) VALUES(?,?,?,?,?,?,?,?,?)',
     ).bind(id, x.entityType, x.entityId, x.name, x.kind, url, x.version, u.id, x.notes),
-    c.env.DB.prepare(
-      'INSERT INTO document_files(documentId,contentBase64,mime,size,sha256) VALUES(?,?,?,?,?)',
-    ).bind(id, bytes.toString('base64'), x.mime, bytes.length, sha256),
+    uploaded.statement,
     eventStatement(c.env.DB, {
       entityType: x.entityType,
       entityId: x.entityId,
       actor: u.id,
       action: 'העלאת קובץ מסמך',
-      after: { id, name: x.name, kind: x.kind, size: bytes.length, sha256 },
+      after: { id, name: x.name, kind: x.kind, size: uploaded.size, sha256: uploaded.sha256 },
       reason: x.notes || 'שמירת קובץ פרטי',
     }),
   ]);
@@ -433,4 +424,21 @@ documentWorkflow.post('/guarantees/:id/received-application', async (c) => {
     ]),
   );
   return c.json({ id: signatureId }, 201);
+});
+
+// Receiving the customer's signed wording does not replace the independent business/legal review.
+documentWorkflow.post('/guarantees/:id/received-wording', async (c) => {
+  const user = c.get('user');
+  requirePermission(user, 'write');
+  const { version, receipt } = z
+    .object({ version: z.number().int().positive(), receipt: receivedDocumentSchema })
+    .parse(await c.req.json());
+  const id = c.req.param('id'),
+    g = await getGuarantee(c.env.DB, id);
+  if (!g) deny('הערבות לא נמצאה', 404);
+  if (!['draft', 'approval', 'payment', 'ready'].includes(g.status))
+    deny('לא ניתן להחליף נוסח לאחר הנפקה; יש לפתוח בקשת שינוי', 422);
+  const statements = await receivedDocumentStatements(c.env.DB, id, user.id, 'draft', receipt);
+  await c.env.DB.batch(versionedStatements(c.env.DB, 'requests', id, version, statements));
+  return c.json({ ok: true }, 201);
 });

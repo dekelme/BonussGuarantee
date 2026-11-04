@@ -31,7 +31,12 @@ import { industrySectorRoutes } from './industry-sectors';
 const app = new Hono<AppContext>();
 app.use('/api/*', async (c, next) =>
   bodyLimit({
-    maxSize: c.req.path === '/api/documents/upload' ? 1500 * 1024 : 64 * 1024,
+    maxSize:
+      ['/api/documents/upload', '/api/guarantees', '/api/request-form-draft'].includes(
+        c.req.path,
+      ) || /^\/api\/guarantees\/[^/]+\/received-wording$/.test(c.req.path)
+        ? 1500 * 1024
+        : 64 * 1024,
     onError: (ctx) => ctx.json({ error: 'הבקשה גדולה מדי' }, 413),
   })(c, next),
 );

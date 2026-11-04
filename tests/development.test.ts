@@ -44,9 +44,13 @@ describe('Development comments: financial and calendar rules', () => {
     expect(selectPricingRules(rules, 200, 'performance', 365, 5000, 1000000000).rate).toBe(150);
     expect(selectPricingRules(rules, 200, 'performance', 365, 5000, 1000000001).rate).toBe(130);
   });
-  it('includes the 125% factor, explicit insured share at 10%, and unknown classification as missing', () => {
+  it('uses the supplied factors but excludes insurance and ambiguous historical classifications', () => {
     expect(creditConversion(100000, 'demand_guarantee')).toBe(125000);
-    expect(creditConversion(100000, 'performance', 20000)).toBe(42000);
+    expect(creditConversion(100000, 'performance', 20000)).toBeNull();
+    for (const old of ['formal', 'credit_card', 'no_term', 'demand_received'])
+      expect(creditConversion(100000, old)).toBeNull();
+    expect(creditConversion(100000, 'formal_contract')).toBe(20000);
+    expect(creditConversion(100000, 'documentary_credit')).toBe(100000);
     expect(creditConversion(100000, '')).toBeNull();
     expect(creditConversion(100000, 'future_transactions')).toBe(20000);
     expect(creditConversion(100000, 'tender')).toBeNull();

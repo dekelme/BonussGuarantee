@@ -291,7 +291,7 @@ export const requestSchema = z
     startsOn: day,
     endsOn: day,
     releaseOn: day,
-    claimDays: z.number().int().min(0).max(365).default(0),
+    claimDays: z.number().int().min(0).max(365),
     contractNumber: z.string().max(100).default(''),
     folderUrl: safeUrl.default(''),
     crmReference: z.string().max(200).default(''),

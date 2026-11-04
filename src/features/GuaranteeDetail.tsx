@@ -1,3 +1,5 @@
+import { WorkflowChecklist } from './WorkflowChecklist';
+import type { WorkflowChecklist as Checklist } from '../../shared/workflow-checklist';
 import { ResourceReference } from '../components/ResourceReference';
 import { ReviewPanel } from './ReviewPanel';
 import type { ReviewState } from '../../shared/reviews';
@@ -7,7 +9,7 @@ import { DocumentWorkflowPanel } from './DocumentWorkflowPanel';
 import { IssuancePanel } from './IssuancePanel';
 import { AmendmentsPanel } from './AmendmentsPanel';
 import { HistoryPanel } from './HistoryPanel';
-import { useState, type FormEvent } from 'react';
+import { useState, useEffect, useRef, type FormEvent } from 'react';
 import { ArrowLeft, ExternalLink, FileText, CheckCircle2 } from 'lucide-react';
 import {
   type Guarantee,
@@ -44,11 +46,13 @@ export function GuaranteeDetail({
 }) {
   const { data, error, loading } = useApi<{
     guarantee: Guarantee;
+    workflow: Checklist;
     reviews: ReviewState;
     events: AuditEvent[];
     documents: DocumentLink[];
   }>(`/guarantees/${encodeURIComponent(id)}`, revision);
-  const [tab, setTab] = useQueryState('guarantee.tab', 'details', [
+  const [tab, setTab] = useQueryState('guarantee.tab', 'workflow', [
+    'workflow',
     'details',
     'pricing',
     'indexation',
@@ -60,6 +64,10 @@ export function GuaranteeDetail({
     'history',
   ]);
   const [action, setAction] = useState<ChangeInput['action']>();
+  const actionForm = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (action) actionForm.current?.scrollIntoView({ block: 'nearest' });
+  }, [action]);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [editingDraft, setEditingDraft] = useState(false);
@@ -141,60 +149,9 @@ export function GuaranteeDetail({
             <div className="detail-progress">
               <Progress status={g.status} full />
             </div>
-            {['draft', 'approval', 'payment', 'ready'].includes(g.status) && (
-              <section className="workflow-summary" aria-label="השלב הבא בטיפול">
-                <strong>המשך טיפול בבקשה</strong>
-                <span>
-                  {g.status === 'draft'
-                    ? 'יש להשלים את פרטי הבקשה ולהגיש אותה לאישור.'
-                    : g.status === 'approval'
-                      ? data!.reviews.ready
-                        ? 'הבדיקות הושלמו; ניתן להמשיך לפי ההרשאות ותנאי הבקשה.'
-                        : 'יש להשלים את בדיקות החיתום והמשפט לפני מעבר לתשלום.'
-                      : g.status === 'payment'
-                        ? 'יש לתעד את התשלום ולהשלים את מסמכי הלקוח.'
-                        : 'יש להשלים בדיקת נוסח, מסמכים חתומים ואסמכתת הנפקה לפני ההנפקה.'}
-                </span>
-                {g.status === 'approval' &&
-                  data!.reviews.tasks
-                    .filter((task) => !task.decision)
-                    .map((task) => (
-                      <small key={task.id}>
-                        ממתין ל{task.scope === 'legal' ? 'בדיקה משפטית' : 'בדיקת חיתום'} ·{' '}
-                        {task.assigneeName}
-                      </small>
-                    ))}
-                <div className="button-group">
-                  {g.status === 'approval' && (
-                    <button
-                      type="button"
-                      className="button secondary"
-                      onClick={() => setTab('reviews')}
-                    >
-                      פתיחת הבדיקות
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="button secondary"
-                    onClick={() => setTab('documents')}
-                  >
-                    מסמכי לקוח
-                  </button>
-                  {g.status === 'ready' && (
-                    <button
-                      type="button"
-                      className="button secondary"
-                      onClick={() => setTab('issuance')}
-                    >
-                      בדיקת נוסח והנפקה
-                    </button>
-                  )}
-                </div>
-              </section>
-            )}
             <div className="tabs">
               {[
+                ['workflow', 'תהליך הטיפול'],
                 ['details', 'פרטי הערבות'],
                 ['pricing', 'תמחור'],
                 ['indexation', 'הצמדה'],
@@ -212,6 +169,33 @@ export function GuaranteeDetail({
             </div>
             <div className="modal-body detail-body">
               <ErrorBox message={actionError} />
+              {tab === 'workflow' && (
+                <WorkflowChecklist
+                  checklist={data!.workflow}
+                  onOpen={({ target, id: itemId }) => {
+                    if (target === 'facility')
+                      updateView({ guarantee: undefined, facility: g.facilityId }, 'push');
+                    else if (target === 'action') {
+                      const wanted = (
+                        {
+                          submission: 'submit',
+                          approval: 'approve',
+                          payment: 'payment',
+                          committee: 'reviewCommittee',
+                        } as const
+                      )[itemId as 'submission' | 'approval' | 'payment' | 'committee'];
+                      if (wanted && actions.includes(wanted)) {
+                        setAction(wanted);
+                        setActionError('');
+                      } else
+                        setActionError(
+                          'הפעולה זמינה רק בשלב המתאים ולמשתמש בעל ההרשאה המפורטת באחריות השלב. יש להשלים תחילה את השלבים הקודמים.',
+                        );
+                    } else setTab(target);
+                  }}
+                />
+              )}
+
               {tab === 'reviews' && (
                 <ReviewPanel
                   guarantee={g}
@@ -371,7 +355,7 @@ export function GuaranteeDetail({
                 />
               )}
               {action && (
-                <form onSubmit={saveAction} className="action-form">
+                <form ref={actionForm} onSubmit={saveAction} className="action-form">
                   <h3>{actionLabels[action]}</h3>
                   {restrictions && <p className="form-note">מגבלות ועדה לבדיקה: {restrictions}</p>}
                   {action === 'issue' && (
@@ -423,7 +407,10 @@ export function GuaranteeDetail({
               {next && can(role, next === 'approve' ? 'approve' : 'write') && (
                 <button
                   className="button primary"
-                  disabled={['approve', 'payment', 'issue'].includes(next) && !data!.reviews.ready}
+                  disabled={
+                    (['approve', 'payment', 'issue'].includes(next) && !data!.reviews.ready) ||
+                    (next === 'issue' && !data!.workflow.readyToIssue)
+                  }
                   onClick={() => {
                     setAction(next);
                     setActionError('');

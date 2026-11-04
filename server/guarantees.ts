@@ -1,3 +1,6 @@
+import { getWorkflowChecklist } from './workflow-checklist';
+import { receivedDocumentSchema } from '../shared/received-document';
+import { receivedDocumentStatements } from './received-document';
 import { getReviewState, getReviewReadiness } from './reviews';
 import { z } from 'zod';
 import { Hono } from 'hono';
@@ -28,18 +31,22 @@ import { guaranteeFilters } from './search';
 import { calculateValuation, calculationStatement } from './indexation';
 import { isReleaseAction, releaseEligibleOn } from '../shared/release';
 import { getIssuanceReadiness } from './issuance';
-import { creditClasses } from '../shared/credit-conversion';
+import { creditClasses, isSelectableCreditClass } from '../shared/credit-conversion';
 import { defaultAlertOn } from '../shared/development';
 export const guarantees = new Hono<AppContext>();
 guarantees.get('/request-form-draft', async (c) => {
   const user = c.get('user');
   requirePermission(user, 'write');
   const draft = await c.env.DB.prepare(
-    'SELECT id,dataJson FROM request_form_drafts WHERE userId=? AND closed=0 ORDER BY updatedAt DESC,rowid DESC LIMIT 1',
+    'SELECT id,dataJson,revision FROM request_form_drafts WHERE userId=? AND closed=0 ORDER BY updatedAt DESC,rowid DESC LIMIT 1',
   )
     .bind(user.id)
-    .first<{ id: string; dataJson: string }>();
-  return c.json({ draft: draft ? { id: draft.id, data: JSON.parse(draft.dataJson) } : null });
+    .first<{ id: string; dataJson: string; revision: number }>();
+  return c.json({
+    draft: draft
+      ? { id: draft.id, data: JSON.parse(draft.dataJson), revision: draft.revision }
+      : null,
+  });
 });
 guarantees.post('/request-form-draft', async (c) => {
   const user = c.get('user');
@@ -48,25 +55,31 @@ guarantees.post('/request-form-draft', async (c) => {
     .object({
       id: z.uuid(),
       revision: z.number().int().nonnegative(),
+      expectedRevision: z.number().int().nonnegative().optional(),
       data: z.record(z.string(), z.unknown()),
     })
     .parse(await c.req.json());
   const json = JSON.stringify(x.data);
-  if (json.length > 32000) deny('טיוטת הטופס גדולה מדי', 422);
-  await c.env.DB.prepare(
+  if (new TextEncoder().encode(json).length > 1450 * 1024) deny('טיוטת הטופס גדולה מדי', 422);
+  const result = await c.env.DB.prepare(
     `INSERT INTO request_form_drafts(id,userId,dataJson,revision) VALUES(?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET dataJson=excluded.dataJson,revision=excluded.revision,updatedAt=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-    WHERE request_form_drafts.userId=excluded.userId AND request_form_drafts.closed=0 AND request_form_drafts.revision<excluded.revision`,
+    WHERE request_form_drafts.userId=excluded.userId AND request_form_drafts.closed=0 AND request_form_drafts.revision<excluded.revision
+    AND (? IS NULL OR request_form_drafts.revision=?)`,
   )
-    .bind(x.id, user.id, json, x.revision)
+    .bind(x.id, user.id, json, x.revision, x.expectedRevision ?? null, x.expectedRevision ?? null)
     .run();
-  return c.json({ ok: true });
+  if (!result.meta.changes)
+    deny('הטיוטה עודכנה בחלון אחר או נסגרה. יש לרענן לפני המשך עריכה.', 409);
+  return c.json({ ok: true, revision: x.revision });
 });
 guarantees.post('/request-form-draft/discard', async (c) => {
   const user = c.get('user');
   requirePermission(user, 'write');
   const { id } = z.object({ id: z.uuid() }).parse(await c.req.json());
-  await c.env.DB.prepare('UPDATE request_form_drafts SET closed=1 WHERE id=? AND userId=?')
+  await c.env.DB.prepare(
+    "UPDATE request_form_drafts SET closed=1,dataJson='{}' WHERE id=? AND userId=?",
+  )
     .bind(id, user.id)
     .run();
   return c.json({ ok: true });
@@ -107,6 +120,7 @@ guarantees.get('/guarantees/:id', async (c) => {
   ]);
   return c.json({
     guarantee: g,
+    workflow: await getWorkflowChecklist(c.env.DB, g, reviews),
     reviews,
     events,
     documents,
@@ -115,12 +129,11 @@ guarantees.get('/guarantees/:id', async (c) => {
 guarantees.post('/guarantees', async (c) => {
   const user = c.get('user');
   requirePermission(user, 'write');
-  const input = requestSchema.parse(await c.req.json());
+  const raw = await c.req.json();
+  const input = requestSchema.parse(raw);
+  const receipt = receivedDocumentSchema.parse(raw.application);
   if (!input.industrySector) deny('יש לבחור ענף משק עיקרי', 422);
-  if (
-    input.creditClass &&
-    (!Object.hasOwn(creditClasses, input.creditClass) || input.creditClass === 'tender')
-  )
+  if (input.creditClass && !isSelectableCreditClass(input.creditClass))
     deny('סיווג המרה לאשראי אינו תקין', 422);
   if (input.startsOn < today()) deny('תחילת תוקף ערבות חדשה אינה יכולה להיות בעבר', 422);
   if (
@@ -217,6 +230,13 @@ guarantees.post('/guarantees', async (c) => {
         { weightBps: 10000, baseValueId: input.initialIndexBaseId },
       ])
     : null;
+  const receiptStatements = await receivedDocumentStatements(
+    c.env.DB,
+    id,
+    user.id,
+    'request',
+    receipt,
+  );
   const pricing = price(input.principalMinor, input.startsOn, input.endsOn, f!, input.type);
   const standaloneStatements = standalone
     ? [
@@ -256,7 +276,8 @@ guarantees.post('/guarantees', async (c) => {
        AND NOT EXISTS(SELECT 1 FROM json_each(?) j LEFT JOIN beneficiaries b ON b.id=j.value WHERE b.id IS NULL OR b.active!=1)
        AND EXISTS(SELECT 1 FROM industry_sectors WHERE name=? AND active=1)
        AND (? IS NULL OR EXISTS(SELECT 1 FROM companies WHERE id=? AND version=? AND active=1))
-       AND (? IS NULL OR EXISTS(SELECT 1 FROM fronters WHERE id=? AND active=1))`,
+       AND (? IS NULL OR EXISTS(SELECT 1 FROM fronters WHERE id=? AND active=1))
+       AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM request_form_drafts WHERE id=? AND (userId!=? OR closed!=0)))`,
       [
         f.id,
         f.version,
@@ -273,6 +294,9 @@ guarantees.post('/guarantees', async (c) => {
         guarantor?.version ?? null,
         input.fronterId,
         input.fronterId,
+        input.formDraftId ?? null,
+        input.formDraftId ?? null,
+        user.id,
       ],
       [
         c.env.DB.prepare(
@@ -315,7 +339,7 @@ guarantees.post('/guarantees', async (c) => {
           ? [
               c.env.DB.prepare(
                 `INSERT INTO request_form_drafts(id,userId,dataJson,revision,closed) VALUES(?,?,'{}',0,1)
-          ON CONFLICT(id) DO UPDATE SET closed=1 WHERE request_form_drafts.userId=excluded.userId`,
+          ON CONFLICT(id) DO UPDATE SET closed=1,dataJson='{}' WHERE request_form_drafts.userId=excluded.userId`,
               ).bind(input.formDraftId, user.id),
             ]
           : []),
@@ -348,6 +372,7 @@ guarantees.post('/guarantees', async (c) => {
           input.alertOn === undefined ? defaultAlertOn(input.endsOn) : input.alertOn,
           id,
         ),
+        ...receiptStatements,
       ],
     ),
   ]);
