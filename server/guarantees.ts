@@ -499,8 +499,9 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
     deny('יש להשלים את כל הבדיקות שנבחרו, לתנאים ולנוסח הנוכחיים, לפני מעבר לתשלום', 422);
   if (input.action === 'issue') {
     const readiness = await getIssuanceReadiness(c.env.DB, id);
-    if (!readiness?.wordingApproved || !readiness.evidenceId)
-      deny('יש להשלים אישור נוסח וקישור למסמך החתום בלשונית נוסח והנפקה', 422);
+    if (!readiness?.wordingApproved) deny('יש להשלים אישור נוסח בלשונית נוסח והנפקה', 422);
+    if (g.fronterId && !readiness.evidenceId)
+      deny('יש לאמת את המסמך החתום מהפרונטר בלשונית נוסח והנפקה', 422);
   }
   if (['return', 'claim', 'settleClaim'].includes(input.action) && !input.reference.trim())
     deny('נדרשת אסמכתה לפעולה', 422);

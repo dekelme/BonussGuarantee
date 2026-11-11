@@ -12,7 +12,8 @@ export async function issuanceAlerts(db: D1Database, asOf: string): Promise<Aler
       `SELECT i.*,r.version,r.status,c.name companyName,
     (SELECT id FROM documents WHERE entityType='guarantee' AND entityId=r.id AND kind='ערבות סופית' ORDER BY rowid DESC LIMIT 1) finalId
     FROM requests r JOIN issuance_readiness i ON i.requestId=r.id JOIN companies c ON c.id=r.companyId
-    WHERE r.status IN ('approval','payment','ready') AND (i.wordingApproved=0 OR (r.status='ready' AND i.evidenceId IS NULL))`,
+    WHERE r.status IN ('approval','payment','ready')
+      AND (i.wordingApproved=0 OR (r.status='ready' AND r.fronterId IS NOT NULL AND i.evidenceId IS NULL))`,
     )
     .all<
       IssuanceReadiness & {

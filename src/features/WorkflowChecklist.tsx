@@ -10,13 +10,13 @@ export function WorkflowChecklist({
   checklist: Checklist;
   onOpen: (item: WorkflowCheck) => void;
 }) {
-  const pending = checklist.items.filter((item) => !item.done);
+  const pending = checklist.items.filter((item) => !item.done && !item.optional);
   return (
     <section className="workflow-checklist">
       <h3>תהליך הטיפול והמשך עבודה</h3>
       <p role="status">
         {checklist.readyToIssue
-          ? 'כל התנאים המוצגים הושלמו. ניתן לרשום הנפקה באמצעות הפעולה בתחתית הכרטיס.'
+          ? 'כל תנאי החובה הושלמו. ניתן לרשום הנפקה באמצעות הפעולה בתחתית הכרטיס.'
           : checklist.items.length
             ? `טרם ניתן להנפיק: נותרו ${pending.length} שלבים או תנאים להשלמה.`
             : 'תהליך ההקמה הסתיים. להמשך טיפול השתמשו בשינויים והחזרה ובהיסטוריית הפעולות.'}
@@ -27,7 +27,7 @@ export function WorkflowChecklist({
             {item.done ? (
               <CheckCircle2 size={20} aria-label="הושלם" />
             ) : (
-              <Circle size={20} aria-label="טרם הושלם" />
+              <Circle size={20} aria-label={item.optional ? 'אופציונלי' : 'טרם הושלם'} />
             )}
             <div>
               <strong>{item.label}</strong>

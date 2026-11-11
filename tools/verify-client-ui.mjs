@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.QA_URL || 'http://127.0.0.1:8791';
+const fronterId = process.env.QA_FRONTER_ID || '';
 if (!['localhost', '127.0.0.1'].includes(new URL(base).hostname))
   throw new Error('This write test is restricted to an isolated local database');
 const browser = await chromium.launch({
@@ -57,9 +58,34 @@ async function savedDraft() {
     { timeout: 15000 },
   );
 }
+async function clickPost(name, suffix) {
+  const response = page.waitForResponse(
+    (r) => r.url().endsWith(suffix) && r.request().method() === 'POST',
+  );
+  await button(name).click();
+  const r = await response;
+  assert(r.ok(), await r.text());
+  await page.waitForLoadState('networkidle');
+}
 mkdirSync('tmp/client-ui', { recursive: true });
 try {
   await login('operator');
+  await page.goto(base + '/?page=guarantees&guarantee=demo-011&guarantee.tab=documents');
+  const applicationRow = page.getByRole('row').filter({
+    has: page.getByRole('cell', { name: 'טופס בקשה', exact: true }),
+  });
+  await applicationRow.getByRole('button', { name: 'תיעוד חתימה', exact: true }).click();
+  const directLink = button('קישור או העלאה של טופס חתום');
+  if (await directLink.isVisible()) await directLink.click();
+  const folder = String.raw`\\qa-server\signed applications`;
+  await label('קישור או נתיב למסמך החתום').fill(folder);
+  await label('שם החותם מטעם הלקוח *').fill('לקוח בדיקה');
+  await label('תאריך חתימת הלקוח *').fill(today);
+  await page.getByRole('checkbox', { name: /בדקתי שהעותק נחתם/ }).check();
+  await clickPost('שמירת בדיקת חתימה', '/received-application');
+  await applicationRow.getByText(/נבדקה חתימת לקוח בדיקה/).waitFor();
+  check('Existing request accepts a folder link directly from its signature form');
+  await button('סגירה').click();
   await nav('ערבויות');
   assert.equal(await button('ייצוא Excel').count(), 0);
   check('Operator cannot see Excel export');
@@ -98,6 +124,8 @@ try {
   await label('סיום תוקף *').fill('2027-07-01');
   await label('ימי חילוט *').fill('14');
   await label('מספר הזמנה / חוזה').fill('QA-' + Date.now());
+  if (fronterId)
+    await page.locator('select').filter({ hasText: 'ללא פרונטר' }).selectOption(fronterId);
   // Test nested form and Escape without losing the parent.
   await button('הקמת מוטב חדש').click();
   await page
@@ -197,15 +225,6 @@ try {
     await page.goto(`${base}/?page=guarantees&guarantee=${id}&guarantee.tab=${tab}`);
     await page.locator('dialog[open]').waitFor();
   };
-  const clickPost = async (name, suffix) => {
-    const response = page.waitForResponse(
-      (r) => r.url().endsWith(suffix) && r.request().method() === 'POST',
-    );
-    await button(name).click();
-    const r = await response;
-    assert(r.ok(), await r.text());
-    await page.waitForLoadState('networkidle');
-  };
   await openRequest('reviews');
   await page.getByText('תנאי המסגרת לבדיקת החתם', { exact: true }).waitFor();
   await button('פתיחת תנאי המסגרת ואישור הוועדה').click();
@@ -256,24 +275,28 @@ try {
   }
   await transition('אישור הבקשה');
   await transition('קליטת תשלום');
-  assert(await button('רישום הנפקה').isDisabled());
-  check('Issue is blocked until the external signed document is verified');
-  await page.getByRole('button', { name: /^מסמכים \(/ }).click();
-  await linkDocument('ערבות סופית');
-  await button('נוסח והנפקה').click();
-  const evidenceForm = page
-    .locator('form')
-    .filter({ has: page.getByRole('heading', { name: 'אימות המסמך החתום אצל הפרונטר' }) });
-  await evidenceForm.getByLabel('מסמך ערבות סופית').selectOption({ index: 1 });
-  await evidenceForm.getByLabel('אסמכתה', { exact: true }).fill('QA-FRONTER');
-  await evidenceForm.getByLabel('הערת בדיקה', { exact: true }).fill('אימות מסמך סופי חתום');
-  await evidenceForm.getByRole('checkbox').check();
-  await clickPost('תיעוד אימות מסמך חתום', '/issuance-evidence');
+  if (fronterId) {
+    assert(await button('רישום הנפקה').isDisabled());
+    check('Issue with a fronter is blocked until the external signed document is verified');
+    await page.getByRole('button', { name: /^מסמכים \(/ }).click();
+    await linkDocument('ערבות סופית');
+    await button('נוסח והנפקה').click();
+    const evidenceForm = page
+      .locator('form')
+      .filter({ has: page.getByRole('heading', { name: 'אימות המסמך החתום אצל הפרונטר' }) });
+    await evidenceForm.getByLabel('מסמך ערבות סופית').selectOption({ index: 1 });
+    await evidenceForm.getByLabel('אסמכתה', { exact: true }).fill('QA-FRONTER');
+    await evidenceForm.getByLabel('הערת בדיקה', { exact: true }).fill('אימות מסמך סופי חתום');
+    await evidenceForm.getByRole('checkbox').check();
+    await clickPost('תיעוד אימות מסמך חתום', '/issuance-evidence');
+  } else {
+    await button('תהליך הטיפול').click();
+    await page.getByText('אופציונלי בערבות ללא פרונטר', { exact: true }).waitFor();
+    assert(await button('רישום הנפקה').isEnabled());
+  }
   await transition('רישום הנפקה');
   assert.equal((await api('/guarantees/' + id)).data.guarantee.status, 'active');
-  check(
-    'Signed fees, independent wording approval, payment and external evidence complete issuance',
-  );
+  check(fronterId ? 'Issued with verified fronter evidence' : 'Issued without fronter evidence');
   await button('סגירה').click();
   await button('יציאה').click();
   await login('viewer');

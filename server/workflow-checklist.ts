@@ -39,7 +39,8 @@ export async function getWorkflowChecklist(
     owner: string,
     target: WorkflowCheck['target'],
     detail = '',
-  ) => items.push({ id, label, done, owner, target, detail });
+    optional = false,
+  ) => items.push({ id, label, done, owner, target, detail, optional });
   if (flags?.customerWorkflow) {
     for (const [kind, label] of [
       ['request', 'בקשה חתומה מהלקוח'],
@@ -101,6 +102,17 @@ export async function getWorkflowChecklist(
   );
   add('payment', 'תיעוד תשלום', g.status === 'ready', operator, 'action');
   add('wording', 'אישור נוסח להנפקה', !!issuance?.wordingApproved, 'מאשר / מנהל', 'issuance');
-  add('evidence', 'אסמכתת הנפקה ומסמך חתום מהפרונטר', !!issuance?.evidenceId, operator, 'issuance');
-  return { items, readyToIssue: g.status === 'ready' && items.every((item) => item.done) };
+  add(
+    'evidence',
+    g.fronterId ? 'אסמכתת הנפקה ומסמך חתום מהפרונטר' : 'אסמכתת הנפקה ומסמך חתום',
+    !!issuance?.evidenceId,
+    operator,
+    'issuance',
+    g.fronterId ? '' : 'אופציונלי בערבות ללא פרונטר',
+    !g.fronterId,
+  );
+  return {
+    items,
+    readyToIssue: g.status === 'ready' && items.every((item) => item.done || item.optional),
+  };
 }

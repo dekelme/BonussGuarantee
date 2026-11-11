@@ -385,17 +385,31 @@ documentWorkflow.post('/guarantees/:id/received-application', async (c) => {
   const user = c.get('user');
   requirePermission(user, 'write');
   const x = z
-    .object({
-      version: z.number().int().positive(),
-      documentId: z.string(),
-      signerName: z.string().trim().min(1).max(200),
-      signedOn: z.iso.date(),
-      verified: z.literal(true),
-      reason: z.string().trim().min(3).max(2000),
-    })
+    .union([
+      z.object({ version: z.number().int().positive(), receipt: receivedDocumentSchema }),
+      z.object({
+        version: z.number().int().positive(),
+        documentId: z.string(),
+        signerName: z.string().trim().min(1).max(200),
+        signedOn: z.iso.date(),
+        verified: z.literal(true),
+        reason: z.string().trim().min(3).max(2000),
+      }),
+    ])
     .parse(await c.req.json());
   const id = c.req.param('id');
   if (!(await getGuarantee(c.env.DB, id))) deny('הערבות לא נמצאה', 404);
+  if ('receipt' in x) {
+    const statements = await receivedDocumentStatements(
+      c.env.DB,
+      id,
+      user.id,
+      'request',
+      x.receipt,
+    );
+    await c.env.DB.batch(versionedStatements(c.env.DB, 'requests', id, x.version, statements));
+    return c.json({ ok: true }, 201);
+  }
   if (x.signedOn > today()) deny('תאריך חתימה אינו יכול להיות בעתיד', 422);
   const signed = await c.env.DB.prepare(
     "SELECT url FROM documents WHERE id=? AND entityType='guarantee' AND entityId=? AND kind='טופס בקשה חתום'",

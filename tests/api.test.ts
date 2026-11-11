@@ -103,7 +103,7 @@ async function login(role: string) {
   expect(response.status).toBe(200);
   return response.headers.get('set-cookie')!.split(';')[0];
 }
-async function prepareExternalIssuance(id: string, operator: string, approver: string) {
+async function prepareIssuanceApproval(id: string, operator: string, approver: string) {
   const version = Number(db.prepare('SELECT version FROM requests WHERE id=?').get(id)?.version);
   const doc = async (kind: string) => {
     const r = await request(
@@ -168,6 +168,10 @@ async function prepareExternalIssuance(id: string, operator: string, approver: s
   );
   expect(review.status, await review.clone().text()).toBe(201);
   const reviewId = ((await review.json()) as { id: string }).id;
+  return { draftId, reviewId, version, doc };
+}
+async function prepareExternalIssuance(id: string, operator: string, approver: string) {
+  const { draftId, reviewId, version, doc } = await prepareIssuanceApproval(id, operator, approver);
   const signedId = await doc('ערבות סופית');
   const evidence = await request(
     `/guarantees/${id}/issuance-evidence`,
@@ -1042,7 +1046,83 @@ describe('Authenticated application integration', () => {
       ).status,
     ).toBe(422);
   });
-  it('requires independent wording review, current terms and signed evidence before issuance', async () => {
+  it.each([false, true])(
+    'requires final evidence only for a linked fronter (%s)',
+    async (hasFronter) => {
+      const operator = await login('operator');
+      const approver = await login('approver');
+      if (hasFronter) db.exec("INSERT INTO fronters(id,name) VALUES('front','Partner bank')");
+      const created = await request(
+        '/guarantees',
+        { ...input, fronterId: hasFronter ? 'front' : null },
+        operator,
+      );
+      expect(created.status).toBe(201);
+      const { id } = (await created.json()) as { id: string };
+      const action = (action: string, version: number, cookie: string) =>
+        request(`/guarantees/${id}/actions`, { action, version, reason: 'Workflow test' }, cookie);
+      expect((await action('approve', 1, approver)).status).toBe(200);
+      expect((await action('payment', 2, operator)).status).toBe(200);
+      expect((await action('issue', 3, operator)).status).toBe(422);
+      const { reviewId, doc } = await prepareIssuanceApproval(id, operator, approver);
+      const { workflow } = (await (
+        await request(`/guarantees/${id}`, undefined, operator)
+      ).json()) as {
+        workflow: import('../shared/workflow-checklist').WorkflowChecklist;
+      };
+      expect(workflow.readyToIssue).toBe(!hasFronter);
+      expect(workflow.items.find((item) => item.id === 'evidence')).toMatchObject({
+        optional: !hasFronter,
+        done: false,
+      });
+      expect((await issuanceAlerts(env.DB, today())).some((alert) => alert.entityId === id)).toBe(
+        hasFronter,
+      );
+      if (hasFronter) {
+        expect((await action('issue', 3, operator)).status).toBe(422);
+        expect(() => db.prepare("UPDATE requests SET status='active' WHERE id=?").run(id)).toThrow(
+          'ISSUANCE_DOCUMENTS_REQUIRED',
+        );
+        const documentId = await doc('ערבות סופית');
+        const proof = await request(
+          `/guarantees/${id}/issuance-evidence`,
+          {
+            version: 3,
+            reviewId,
+            documentId,
+            reference: 'FINAL',
+            reason: 'Verified final',
+            verified: true,
+          },
+          operator,
+        );
+        expect(proof.status).toBe(201);
+      } else {
+        const sourceId = await doc('נספח עמלות');
+        expect((await action('issue', 3, operator)).status).toBe(422);
+        expect(() => db.prepare("UPDATE requests SET status='active' WHERE id=?").run(id)).toThrow(
+          'CUSTOMER_DOCUMENTS_REQUIRED',
+        );
+        const documentId = await doc('נספח עמלות חתום');
+        const signature = await request(
+          `/guarantees/${id}/customer-signature`,
+          {
+            ...input.application,
+            kind: 'fees',
+            version: 3,
+            sourceId,
+            documentId,
+            reason: 'Verified updated fee annex',
+          },
+          operator,
+        );
+        expect(signature.status).toBe(201);
+      }
+      expect((await action('issue', 3, operator)).status).toBe(200);
+      expect(db.prepare('SELECT status FROM requests WHERE id=?').get(id)?.status).toBe('active');
+    },
+  );
+  it('requires independent wording review and current terms before issuance', async () => {
     const operator = await login('operator'),
       approver = await login('approver'),
       admin = await login('admin');
@@ -3631,6 +3711,32 @@ describe('new request parties and indexation', () => {
 });
 
 describe('received signed application', () => {
+  it('records a folder link and its verified application signature in one operation', async () => {
+    const operator = await login('operator');
+    const created = await request('/guarantees', input, operator);
+    const { id } = (await created.json()) as { id: string };
+    const reference = String.raw`\\server\guarantees\signed applications`;
+    const receipt = { ...input.application, reference };
+    const endpoint = `/guarantees/${id}/received-application`;
+    expect(
+      (await request(endpoint, { version: 1, receipt: { ...receipt, verified: false } }, operator))
+        .status,
+    ).toBe(422);
+    expect((await request(endpoint, { version: 2, receipt }, operator)).status).toBe(409);
+    const saved = await request(endpoint, { version: 1, receipt }, operator);
+    expect(saved.status, await saved.clone().text()).toBe(201);
+    expect(
+      db
+        .prepare(
+          "SELECT d.url FROM current_customer_signatures s JOIN documents d ON d.id=s.documentId WHERE s.requestId=? AND s.kind='request'",
+        )
+        .all(id),
+    ).toEqual([{ url: reference }]);
+    expect(
+      db.prepare('SELECT count(*) n FROM documents WHERE entityId=? AND url=?').get(id, reference)
+        ?.n,
+    ).toBe(2);
+  });
   it('verifies an uploaded or linked signed request without generating a Word template', async () => {
     const operator = await login('operator');
     const created = await request('/guarantees', input, operator);

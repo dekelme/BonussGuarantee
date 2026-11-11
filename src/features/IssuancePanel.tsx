@@ -109,8 +109,10 @@ export function IssuancePanel({
               <ResourceReference reference={signed.url}>
                 {signed.name} · גרסה {signed.version}
               </ResourceReference>
-            ) : (
+            ) : g.fronterId ? (
               'טרם אומת מסמך חתום לנוסח המאושר'
+            ) : (
+              'תיעוד מסמך סופי אופציונלי בערבות ללא פרונטר'
             )}
           </dd>
         </div>
@@ -143,7 +145,7 @@ export function IssuancePanel({
       )}
       {g.status === 'ready' && !!state.wordingApproved && can(user.role, 'write') && (
         <form className="record-form" onSubmit={(e) => save(e, 'issuance-evidence')}>
-          <h3>אימות המסמך החתום אצל הפרונטר</h3>
+          <h3>{g.fronterId ? 'אימות המסמך החתום אצל הפרונטר' : 'אימות מסמך סופי (אופציונלי)'}</h3>
           <div className="form-grid">
             <Field label="מסמך ערבות סופית">
               <select name="documentId" required defaultValue="">

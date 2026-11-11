@@ -1,0 +1,60 @@
+-- Direct issuance still requires current wording approval and applicable customer signatures.
+DROP TRIGGER issue_document_gate;
+CREATE TRIGGER issue_document_gate BEFORE UPDATE OF status ON requests
+WHEN OLD.status!='active' AND NEW.status='active' AND OLD.releasedAt IS NULL
+ AND NOT EXISTS(
+   SELECT 1 FROM guarantee_amendments a
+   WHERE a.requestId=OLD.id AND a.baseVersion=OLD.version AND a.kind='amend' AND a.status='applied'
+     AND json_extract(a.proposedJson,'$.principalMinor')=NEW.principalMinor
+     AND json_extract(a.proposedJson,'$.endsOn')=NEW.endsOn AND a.approvedPricing=NEW.pricing
+ )
+ AND (
+   OLD.status!='ready'
+   OR NEW.companyId IS NOT OLD.companyId
+   OR NEW.beneficiaryId IS NOT OLD.beneficiaryId
+   OR NEW.guarantorId IS NOT OLD.guarantorId
+   OR NEW.facilityId IS NOT OLD.facilityId
+   OR NEW.type IS NOT OLD.type
+   OR NEW.principalMinor IS NOT OLD.principalMinor
+   OR NEW.startsOn IS NOT OLD.startsOn
+   OR NEW.endsOn IS NOT OLD.endsOn
+   OR NEW.releaseOn IS NOT OLD.releaseOn
+   OR NEW.claimDays IS NOT OLD.claimDays
+   OR NEW.currency IS NOT OLD.currency
+   OR NEW.contractNumber IS NOT OLD.contractNumber
+   OR NEW.fronterId IS NOT OLD.fronterId
+   OR NEW.pricing IS NOT OLD.pricing
+   OR NOT EXISTS(
+     SELECT 1 FROM issuance_readiness WHERE requestId=OLD.id AND wordingApproved=1
+       AND (OLD.fronterId IS NULL OR evidenceId IS NOT NULL)
+   )
+ )
+BEGIN
+  SELECT RAISE(ABORT,'ISSUANCE_DOCUMENTS_REQUIRED');
+END;
+
+DROP TRIGGER customer_issue_gate;
+CREATE TRIGGER customer_issue_gate BEFORE UPDATE OF status ON requests
+WHEN OLD.status!='active' AND OLD.releasedAt IS NULL AND NEW.status='active' AND NEW.customerWorkflow=1
+ AND NOT EXISTS(
+   SELECT 1 FROM guarantee_amendments a
+   WHERE a.requestId=OLD.id AND a.baseVersion=OLD.version AND a.kind='amend' AND a.status='applied'
+ )
+ AND EXISTS(
+   SELECT 1 FROM issuance_readiness WHERE requestId=OLD.id AND wordingApproved=1
+     AND (OLD.fronterId IS NULL OR evidenceId IS NOT NULL)
+ )
+ AND (
+   (SELECT COUNT(DISTINCT kind) FROM current_customer_signatures
+    WHERE requestId=NEW.id AND kind IN ('request','draft','fees'))<3
+   OR (
+     COALESCE((SELECT json_extract(dataJson,'$.assignmentRequired')
+               FROM document_profiles WHERE requestId=NEW.id),0)=1
+     AND NOT EXISTS(
+       SELECT 1 FROM current_customer_signatures WHERE requestId=NEW.id AND kind='assignment'
+     )
+   )
+ )
+BEGIN
+  SELECT RAISE(ABORT,'CUSTOMER_DOCUMENTS_REQUIRED');
+END;

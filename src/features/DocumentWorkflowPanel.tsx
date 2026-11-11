@@ -46,6 +46,8 @@ export function DocumentWorkflowPanel({
     [signatureKind, setSignatureKind] = useState<TemplateKind>();
   const [receivingWording, setReceivingWording] = useState(false);
   const [wordingReceipt, setWordingReceipt] = useState<ReceiptDraft>(emptyReceipt);
+  const [applicationReceipt, setApplicationReceipt] = useState<ReceiptDraft>(emptyReceipt);
+  const [linkApplication, setLinkApplication] = useState(false);
   const editable = can(user.role, 'write');
   const legalLocked = ['active', 'expired', 'claimed', 'returned'].includes(g.status);
   async function run(action: () => Promise<unknown>) {
@@ -146,6 +148,22 @@ export function DocumentWorkflowPanel({
       setSignatureKind(undefined);
     });
   }
+  async function saveReceipt(event: FormEvent<HTMLFormElement>, kind: 'application' | 'wording') {
+    event.preventDefault();
+    await run(async () => {
+      await api(`/guarantees/${g.id}/received-${kind}`, {
+        version: g.version,
+        receipt: kind === 'application' ? applicationReceipt : wordingReceipt,
+      });
+      if (kind === 'application') {
+        setSignatureKind(undefined);
+        setApplicationReceipt(emptyReceipt());
+      } else {
+        setReceivingWording(false);
+        setWordingReceipt(emptyReceipt());
+      }
+    });
+  }
   if (loading) return <Loading />;
   if (error || !workflow) return <ErrorBox message={error || 'לא ניתן לטעון נתונים למסמכים'} />;
   const p = workflow.data;
@@ -163,6 +181,11 @@ export function DocumentWorkflowPanel({
     fees: 'נספח עמלות חתום',
     assignment: 'המחאת זכות חתומה',
   };
+  const signedCopies = signatureKind
+    ? documents.filter((d) => d.kind === signedKinds[signatureKind])
+    : [];
+  const directApplication =
+    signatureKind === 'request' && (linkApplication || !signedCopies.length);
   return (
     <section className="document-workflow">
       <h3>מסמכי הלקוח</h3>
@@ -188,27 +211,14 @@ export function DocumentWorkflowPanel({
             {receivingWording ? 'סגירת קליטת הנוסח' : 'קליטת נוסח מאושר וחתום מהלקוח'}
           </button>
           {receivingWording && (
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                void run(async () => {
-                  await api(`/guarantees/${g.id}/received-wording`, {
-                    version: g.version,
-                    receipt: wordingReceipt,
-                  });
-                  setReceivingWording(false);
-                  setWordingReceipt(emptyReceipt());
-                });
-              }}
-            >
+            <form onSubmit={(event) => saveReceipt(event, 'wording')}>
               <ReceivedDocumentInput
                 title="נוסח הערבות שהלקוח אישר בחתימה"
                 value={wordingReceipt}
                 onChange={setWordingReceipt}
               />
               <p className="form-note">
-                הקליטה מתעדת את אישור הלקוח. אישור עסקי/משפטי והמסמך המחייב מהפרונטר נבדקים בנפרד
-                לפני ההנפקה.
+                הקליטה מתעדת את אישור הלקוח. אישור עסקי/משפטי מתועד בלשונית נוסח והנפקה.
               </p>
               <button className="button primary" disabled={busy || dirty}>
                 שמירת הנוסח ואימות החתימה
@@ -268,7 +278,10 @@ export function DocumentWorkflowPanel({
                             <button
                               className="button secondary"
                               disabled={busy || dirty}
-                              onClick={() => setSignatureKind(kind)}
+                              onClick={() => {
+                                setLinkApplication(false);
+                                setSignatureKind(kind);
+                              }}
                             >
                               תיעוד חתימה
                             </button>
@@ -284,44 +297,26 @@ export function DocumentWorkflowPanel({
         </table>
       </div>
       {dirty && <p className="form-note">יש לשמור את השינויים לפני הפקת מסמך או תיעוד חתימה.</p>}
-      {editable && signatureKind && (source || signatureKind === 'request') && (
-        <form className="record-form" onSubmit={(e) => sign(e, source)}>
-          <h3>
-            בדיקת עותק חתום — {templateKinds[signatureKind]}{' '}
-            {source && signatureKind !== 'request' ? `· גרסה ${source.version}` : ''}
-          </h3>
-          <p className="form-note">יש להעלות או לקשר קודם את העותק החתום ברשימת המסמכים למטה.</p>
-          <div className="form-grid">
-            <Field label="עותק חתום">
-              <select name="documentId" required defaultValue="">
-                <option value="">בחירת מסמך</option>
-                {documents
-                  .filter((d) => d.kind === signedKinds[signatureKind])
-                  .map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name} · גרסה {d.version}
-                    </option>
-                  ))}
-              </select>
-            </Field>
-            <Field label="שם החותם">
-              <input name="signerName" required maxLength={200} />
-            </Field>
-            <Field label="תאריך חתימה">
-              <input name="signedOn" type="date" required max={today()} defaultValue={today()} />
-            </Field>
-            <Field label="תיעוד הבדיקה">
-              <textarea name="reason" required minLength={3} maxLength={2000} />
-            </Field>
-          </div>
-          <label className="check-line">
-            <input type="checkbox" name="verified" required />
-            בדקתי שהעותק נחתם בידי הלקוח ותואם לגרסה ולתנאים הנוכחיים
-          </label>
+      {editable && directApplication && (
+        <form className="record-form" onSubmit={(event) => saveReceipt(event, 'application')}>
+          <ReceivedDocumentInput
+            title="תיעוד חתימה על טופס הבקשה"
+            value={applicationReceipt}
+            onChange={setApplicationReceipt}
+          />
           <div className="button-group">
-            <button className="button primary" disabled={busy}>
+            <button className="button primary" disabled={busy || dirty}>
               שמירת בדיקת חתימה
             </button>
+            {!!signedCopies.length && (
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => setLinkApplication(false)}
+              >
+                בחירה ממסמכים מקושרים
+              </button>
+            )}
             <button
               type="button"
               className="button secondary"
@@ -332,6 +327,67 @@ export function DocumentWorkflowPanel({
           </div>
         </form>
       )}
+      {editable &&
+        signatureKind &&
+        !directApplication &&
+        (source || signatureKind === 'request') && (
+          <form className="record-form" onSubmit={(e) => sign(e, source)}>
+            <h3>
+              בדיקת עותק חתום — {templateKinds[signatureKind]}{' '}
+              {source && signatureKind !== 'request' ? `· גרסה ${source.version}` : ''}
+            </h3>
+            {signatureKind === 'request' ? (
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => setLinkApplication(true)}
+              >
+                קישור או העלאה של טופס חתום
+              </button>
+            ) : (
+              <p className="form-note">
+                יש להעלות או לקשר קודם את העותק החתום ברשימת המסמכים למטה.
+              </p>
+            )}
+            <div className="form-grid">
+              <Field label="עותק חתום">
+                <select name="documentId" required defaultValue="">
+                  <option value="">בחירת מסמך</option>
+                  {signedCopies.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} · גרסה {d.version}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="שם החותם">
+                <input name="signerName" required maxLength={200} />
+              </Field>
+              <Field label="תאריך חתימה">
+                <input name="signedOn" type="date" required max={today()} defaultValue={today()} />
+              </Field>
+              <Field label="תיעוד הבדיקה">
+                <textarea name="reason" required minLength={3} maxLength={2000} />
+              </Field>
+            </div>
+            <label className="check-line">
+              <input type="checkbox" name="verified" required />
+              בדקתי שהעותק נחתם בידי הלקוח ותואם לגרסה ולתנאים הנוכחיים
+            </label>
+            <div className="button-group">
+              <button className="button primary" disabled={busy}>
+                שמירת בדיקת חתימה
+              </button>
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => setSignatureKind(undefined)}
+              >
+                ביטול
+              </button>
+            </div>
+          </form>
+        )}
       <details>
         <summary>נתונים למילוי התבניות ולגיליון המעקב</summary>
         <form

@@ -34,7 +34,7 @@ app.use('/api/*', async (c, next) =>
     maxSize:
       ['/api/documents/upload', '/api/guarantees', '/api/request-form-draft'].includes(
         c.req.path,
-      ) || /^\/api\/guarantees\/[^/]+\/received-wording$/.test(c.req.path)
+      ) || /^\/api\/guarantees\/[^/]+\/received-(application|wording)$/.test(c.req.path)
         ? 1500 * 1024
         : 64 * 1024,
     onError: (ctx) => ctx.json({ error: 'הבקשה גדולה מדי' }, 413),
