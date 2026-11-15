@@ -101,7 +101,7 @@ accounts.post('/auth/password', async (c) => {
     .parse(await c.req.json());
   const user = c.get('account');
   if (!user.passwordHash || !(await verifyPassword(input.currentPassword, user.passwordHash)))
-    throw invalid();
+    throw new HTTPException(422, { message: 'הסיסמה הנוכחית אינה נכונה.' });
   if (input.currentPassword === input.newPassword)
     throw new HTTPException(422, { message: 'הסיסמה החדשה צריכה להיות שונה מהקודמת' });
   const hash = await hashPassword(input.newPassword);
@@ -221,6 +221,9 @@ accounts.post('/users/:id', async (c) => {
     .bind(id)
     .first<Account>();
   if (!before) throw new HTTPException(404, { message: 'המשתמש לא נמצא' });
+  const resettingPassword = input.newPassword !== undefined;
+  const unlock = resettingPassword || input.unlock === true;
+  const updatedAt = new Date().toISOString();
   const hash = input.newPassword ? await hashPassword(input.newPassword) : before.passwordHash;
   await c.env.DB.batch(
     versionedStatements(c.env.DB, 'users', id, input.version, [
@@ -238,11 +241,11 @@ accounts.post('/users/:id', async (c) => {
           ? (before.canReviewLegal ?? 0)
           : Number(input.canReviewLegal),
         hash,
-        input.newPassword ? new Date().toISOString() : before.passwordChangedAt,
-        input.newPassword ? 1 : before.mustChangePassword,
-        input.unlock ? null : before.lockedAt,
-        input.unlock ? 0 : before.failedAttempts,
-        input.unlock ? new Date().toISOString() : before.lastSeenAt,
+        resettingPassword ? updatedAt : before.passwordChangedAt,
+        resettingPassword ? 1 : before.mustChangePassword,
+        unlock ? null : before.lockedAt,
+        unlock ? 0 : before.failedAttempts,
+        unlock ? updatedAt : before.lastSeenAt,
         id,
         input.version,
       ),
@@ -258,8 +261,8 @@ accounts.post('/users/:id', async (c) => {
           active: input.active,
           canUnderwrite: input.canUnderwrite ?? !!before.canUnderwrite,
           canReviewLegal: input.canReviewLegal ?? !!before.canReviewLegal,
-          passwordReset: !!input.newPassword,
-          unlocked: !!input.unlock,
+          passwordReset: resettingPassword,
+          unlocked: unlock,
         },
         reason: input.reason,
       }),

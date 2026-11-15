@@ -4,6 +4,7 @@ import { Plus, Pencil, KeyRound, Trash2 } from 'lucide-react';
 import { can, roleLabels, type Bootstrap, type User } from '../../shared/domain';
 import { api, useApi } from '../lib/api';
 import { Modal, ErrorBox, Loading } from '../components/ui';
+import { PasswordInput } from '../components/PasswordInput';
 import { SecurityLog, Numbering } from './SystemRegisters';
 import { RolePreviewSettings } from '../features/role-preview/RolePreview';
 import { IndustrySectors } from '../features/IndustrySectors';
@@ -15,6 +16,9 @@ type Account = User & {
   lockedAt: string | null;
   version: number;
 };
+const inactiveForTooLong = (account: Account) =>
+  Date.parse(account.lastSeenAt) < Date.now() - 90 * 86400000;
+
 export function Administration({
   bootstrap,
   onChanged,
@@ -25,6 +29,8 @@ export function Administration({
   const [revision, setRevision] = useState(0),
     [editing, setEditing] = useState<Account | 'new'>(),
     [deleting, setDeleting] = useState<Account>(),
+    [resetting, setResetting] = useState<Account>(),
+    [notice, setNotice] = useState(''),
     [tab, setTab] = useQueryState('settings.tab', 'users', [
       'users',
       'password',
@@ -33,6 +39,10 @@ export function Administration({
       'sectors',
     ]);
   const admin = bootstrap.user.role === 'admin';
+  function refreshUsers() {
+    setRevision((x) => x + 1);
+    onChanged();
+  }
   return (
     <>
       <div className="page-heading">
@@ -84,8 +94,13 @@ export function Administration({
       ) : admin ? (
         <Users
           revision={revision}
+          notice={notice}
           onEdit={setEditing}
           onDelete={setDeleting}
+          onReset={(u) => {
+            setNotice('');
+            setResetting(u);
+          }}
           currentUserId={bootstrap.user.id}
         />
       ) : (
@@ -101,8 +116,18 @@ export function Administration({
           onClose={() => setEditing(undefined)}
           onSaved={() => {
             setEditing(undefined);
-            setRevision((x) => x + 1);
-            onChanged();
+            refreshUsers();
+          }}
+        />
+      )}
+      {resetting && (
+        <ResetUserPassword
+          account={resetting}
+          onClose={() => setResetting(undefined)}
+          onReset={() => {
+            setNotice(`הסיסמה של ${resetting.name} אופסה. אפשר להתחבר עם הסיסמה הזמנית.`);
+            setResetting(undefined);
+            refreshUsers();
           }}
         />
       )}
@@ -112,8 +137,7 @@ export function Administration({
           onClose={() => setDeleting(undefined)}
           onDeleted={() => {
             setDeleting(undefined);
-            setRevision((x) => x + 1);
-            onChanged();
+            refreshUsers();
           }}
         />
       )}
@@ -122,13 +146,17 @@ export function Administration({
 }
 function Users({
   revision,
+  notice,
   onEdit,
   onDelete,
+  onReset,
   currentUserId,
 }: {
   revision: number;
+  notice: string;
   onEdit: (u: Account | 'new') => void;
   onDelete: (u: Account) => void;
+  onReset: (u: Account) => void;
   currentUserId: string;
 }) {
   const { data, error, loading } = useApi<Account[]>('/users', revision);
@@ -145,6 +173,7 @@ function Users({
         </button>
       </div>
       <ErrorBox message={error} />
+      {notice && <p role="status">{notice}</p>}
       {loading ? (
         <Loading />
       ) : (
@@ -167,11 +196,11 @@ function Users({
                     {!u.active
                       ? 'מושבת'
                       : u.lockedAt
-                        ? 'נעול'
-                        : Date.parse(u.lastSeenAt) < Date.now() - 90 * 86400000
-                          ? 'נעול — חוסר פעילות'
+                        ? 'נעול עקב ניסיונות כניסה'
+                        : inactiveForTooLong(u)
+                          ? 'נעול עקב חוסר פעילות'
                           : u.mustChangePassword
-                            ? 'נדרשת החלפת סיסמה'
+                            ? 'ממתין לכניסה עם סיסמה זמנית'
                             : 'פעיל'}
                   </td>
                   <td>{new Date(u.lastSeenAt).toLocaleString('he-IL')}</td>
@@ -179,6 +208,10 @@ function Users({
                     <button className="button secondary" onClick={() => onEdit(u)}>
                       <Pencil size={14} />
                       עריכה
+                    </button>
+                    <button className="button secondary" onClick={() => onReset(u)}>
+                      <KeyRound size={14} />
+                      איפוס סיסמה
                     </button>
                     <button
                       className="button secondary"
@@ -196,10 +229,90 @@ function Users({
         </div>
       )}
       <p className="form-note">
-        חשבון ננעל לאחר 5 ניסיונות כושלים או 90 יום ללא כניסה. שינוי הרשאות ואיפוס סיסמה מנתקים
-        חיבורים קיימים. כל שינוי נשמר ביומן הביקורת.
+        איפוס סיסמה משחרר חשבון נעול ומנתק את החיבורים הקיימים. כל שינוי נשמר ביומן הביקורת.
       </p>
     </section>
+  );
+}
+function ResetUserPassword({
+  account,
+  onClose,
+  onReset,
+}: {
+  account: Account;
+  onClose: () => void;
+  onReset: () => void;
+}) {
+  const [password, setPassword] = useState(''),
+    [reason, setReason] = useState(''),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState('');
+  const action = account.active ? 'איפוס סיסמה' : 'איפוס סיסמה והפעלת חשבון';
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/users/${account.id}`, {
+        name: account.name,
+        role: account.role,
+        active: true,
+        version: account.version,
+        reason,
+        newPassword: password,
+      });
+      onReset();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title={action} onClose={onClose}>
+      <form onSubmit={submit} className="entity-form">
+        <p>
+          <strong>{account.name}</strong> (<bdi>{account.email}</bdi>)
+        </p>
+        <label>
+          סיסמה זמנית
+          <PasswordInput
+            aria-label="סיסמה זמנית"
+            dir="ltr"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            minLength={12}
+            maxLength={128}
+          />
+          <small>לפחות 12 תווים, אות אחת וספרה אחת</small>
+        </label>
+        <label>
+          סיבת האיפוס
+          <textarea
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            required
+            minLength={3}
+            maxLength={1000}
+          />
+        </label>
+        <p className="form-note">
+          {account.active ? 'האיפוס ישחרר נעילה קיימת.' : 'האיפוס יפעיל את החשבון המושבת.'} בכניסה
+          הבאה המשתמש יתחבר עם הסיסמה הזמנית ויבחר סיסמה חדשה.
+        </p>
+        <ErrorBox message={error} />
+        <div className="modal-footer">
+          <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
+            ביטול
+          </button>
+          <button className="button primary" disabled={busy}>
+            {busy ? 'מאפס…' : action}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 function DeleteUser({
@@ -298,7 +411,6 @@ function UserForm({
               version: u.version,
               reason,
               unlock,
-              ...(password ? { newPassword: password } : {}),
             }
           : { name, email, role, password, reason, canUnderwrite, canReviewLegal },
       );
@@ -338,18 +450,20 @@ function UserForm({
               ))}
             </select>
           </label>
-          <label>
-            {u ? 'איפוס סיסמה (רשות)' : 'סיסמה ראשונית'}
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required={!u}
-              minLength={12}
-              maxLength={128}
-            />
-          </label>
+          {!u && (
+            <label>
+              סיסמה זמנית
+              <PasswordInput
+                dir="ltr"
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                minLength={12}
+                maxLength={128}
+              />
+            </label>
+          )}
           <div className="full-width">
             {role === 'approver' ? (
               <>
@@ -384,14 +498,16 @@ function UserForm({
                 />
                 חשבון פעיל
               </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={unlock}
-                  onChange={(e) => setUnlock(e.target.checked)}
-                />
-                פתיחת נעילה לאחר בירור
-              </label>
+              {(u.lockedAt || inactiveForTooLong(u)) && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={unlock}
+                    onChange={(e) => setUnlock(e.target.checked)}
+                  />
+                  פתיחת נעילה ללא איפוס סיסמה
+                </label>
+              )}
             </>
           )}
           <label className="span-2">
@@ -404,10 +520,7 @@ function UserForm({
             />
           </label>
         </div>
-        <p className="form-note">
-          למשתמש חדש או לאחר איפוס תידרש החלפת סיסמה בכניסה הבאה. מנהל מערכת מורשה לכל הפעולות, כולל
-          אישורים עסקיים והגדרת הצמדה.
-        </p>
+        {!u && <p className="form-note">בכניסה הראשונה המשתמש יבחר סיסמה חדשה.</p>}
         <ErrorBox message={error} />
         <div className="modal-footer">
           <button type="button" className="button secondary" onClick={onClose}>

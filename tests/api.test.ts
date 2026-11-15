@@ -2451,6 +2451,60 @@ describe('Authenticated application integration', () => {
       'passwordHash',
     );
   });
+  it('completes a forced password change after an admin reset and requires a fresh login', async () => {
+    const admin = await login('admin');
+    const oldSession = await login('operator');
+    db.exec(`UPDATE users SET active=0,lockedAt='2000-01-01',failedAttempts=5,
+      lastSeenAt='2000-01-01' WHERE id='operator'`);
+    const temporaryPassword = 'Temporary-only-6491';
+    const newPassword = 'Replacement-only-9472';
+    const reset = await request(
+      '/users/operator',
+      {
+        name: 'operator',
+        active: true,
+        role: 'operator',
+        version: 1,
+        newPassword: temporaryPassword,
+        reason: 'Admin reset',
+      },
+      admin,
+    );
+    expect(reset.status).toBe(200);
+    expect(
+      db
+        .prepare(
+          "SELECT active,lockedAt,failedAttempts,mustChangePassword FROM users WHERE id='operator'",
+        )
+        .get(),
+    ).toEqual({ active: 1, lockedAt: null, failedAttempts: 0, mustChangePassword: 1 });
+    const changePassword = (currentPassword: string, cookie: string) =>
+      request('/auth/password', { currentPassword, newPassword }, cookie);
+    expect((await changePassword(testPassword, oldSession)).status).toBe(401);
+
+    const temporaryLogin = await request('/auth/login', {
+      email: 'operator@example.test',
+      password: temporaryPassword,
+    });
+    expect(temporaryLogin.status).toBe(200);
+    expect(await temporaryLogin.json()).toMatchObject({ mustChangePassword: true });
+    const pendingSession = temporaryLogin.headers.get('set-cookie')!.split(';')[0];
+    expect((await request('/bootstrap', undefined, pendingSession)).status).toBe(403);
+    expect((await changePassword(testPassword, pendingSession)).status).toBe(422);
+    const changed = await changePassword(temporaryPassword, pendingSession);
+    expect(changed.status).toBe(200);
+    expect(changed.headers.get('set-cookie')).toContain('Max-Age=0');
+    expect((await request('/auth/session', undefined, pendingSession)).status).toBe(401);
+
+    const nextLogin = await request('/auth/login', {
+      email: 'operator@example.test',
+      password: newPassword,
+    });
+    expect(nextLogin.status).toBe(200);
+    expect(await nextLogin.json()).toMatchObject({ mustChangePassword: false });
+    const nextSession = nextLogin.headers.get('set-cookie')!.split(';')[0];
+    expect((await request('/bootstrap', undefined, nextSession)).status).toBe(200);
+  });
   it('reserves at creation, requires another approver, issues uniquely and releases atomically', async () => {
     const operator = await login('operator'),
       approver = await login('approver'),

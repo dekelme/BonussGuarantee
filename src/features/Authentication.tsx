@@ -13,17 +13,30 @@ export function Authentication({ children }: { children: ReactNode }) {
     [error, setError] = useState('');
   const [email, setEmail] = useState(''),
     [password, setPassword] = useState(''),
+    [verifiedPassword, setVerifiedPassword] = useState(''),
     [newPassword, setNewPassword] = useState(''),
+    [confirmation, setConfirmation] = useState(''),
+    [notice, setNotice] = useState(''),
     [busy, setBusy] = useState(false);
+  function clearPasswords() {
+    setPassword('');
+    setVerifiedPassword('');
+    setNewPassword('');
+    setConfirmation('');
+  }
   useEffect(() => {
     api<Session>('/auth/session')
-      .then(setSession)
+      .then((result) => {
+        setSession(result);
+        setEmail(result.user.email);
+      })
       .catch(() => {})
       .finally(() => setChecking(false));
     const expired = () => {
       clearPreviewSelection();
       setSession(undefined);
-      setPassword('');
+      clearPasswords();
+      setNotice('');
       setError('הכניסה הסתיימה. יש להתחבר מחדש.');
     };
     window.addEventListener('session-expired', expired);
@@ -38,7 +51,8 @@ export function Authentication({ children }: { children: ReactNode }) {
         clearPreviewSelection();
         void api('/auth/logout', {}).catch(() => {});
         setSession(undefined);
-        setPassword('');
+        clearPasswords();
+        setNotice('');
         setError('המערכת ננעלה לאחר 15 דקות ללא פעילות.');
       }, 15 * 60000);
     };
@@ -53,19 +67,40 @@ export function Authentication({ children }: { children: ReactNode }) {
   }, [session]);
   async function submit(e: FormEvent) {
     e.preventDefault();
+    setError('');
+    setNotice('');
+    if (session?.mustChangePassword && newPassword !== confirmation) {
+      setError('הסיסמה החדשה והאימות אינם תואמים.');
+      return;
+    }
+    setBusy(true);
+    try {
+      if (session?.mustChangePassword) {
+        await api('/auth/password', { currentPassword: verifiedPassword || password, newPassword });
+        clearPreviewSelection();
+        setSession(undefined);
+        clearPasswords();
+        setNotice('הסיסמה עודכנה. יש להתחבר עם הסיסמה החדשה.');
+      } else {
+        const result = await api<Session>('/auth/login', { email, password });
+        setSession(result);
+        setEmail(result.user.email);
+        setVerifiedPassword(result.mustChangePassword ? password : '');
+        setPassword('');
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function returnToLogin() {
     setBusy(true);
     setError('');
     try {
-      if (session?.mustChangePassword) {
-        await api('/auth/password', { currentPassword: password, newPassword });
-        setSession(undefined);
-        setPassword('');
-        setNewPassword('');
-        setError('הסיסמה עודכנה. יש להתחבר עם הסיסמה החדשה.');
-      } else {
-        setSession(await api<Session>('/auth/login', { email, password }));
-        setPassword('');
-      }
+      await api('/auth/logout', {});
+      setSession(undefined);
+      clearPasswords();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -94,7 +129,7 @@ export function Authentication({ children }: { children: ReactNode }) {
           <span>ניהול ערבויות</span>
           <ShieldCheck size={32} />
         </aside>
-        <form onSubmit={submit} className="login-form">
+        <form key={session ? 'change-password' : 'login'} onSubmit={submit} className="login-form">
           <h1>{session ? 'החלפת סיסמה' : 'כניסה למערכת'}</h1>
           <p>
             {session
@@ -115,40 +150,66 @@ export function Authentication({ children }: { children: ReactNode }) {
               />
             </label>
           )}
-          <label>
-            {session ? 'סיסמה נוכחית' : 'סיסמה'}
-            <PasswordInput
-              key={session ? 'current-password' : 'login-password'}
-              aria-label={session ? 'סיסמה נוכחית' : 'סיסמה'}
-              dir="ltr"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              maxLength={128}
-            />
-          </label>
-          {session && (
+          {(!session || !verifiedPassword) && (
             <label>
-              סיסמה חדשה
+              {session ? 'סיסמה נוכחית' : 'סיסמה'}
               <PasswordInput
-                aria-label="סיסמה חדשה"
+                aria-label={session ? 'סיסמה נוכחית' : 'סיסמה'}
                 dir="ltr"
-                autoComplete="new-password"
-                minLength={12}
-                maxLength={128}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
                 required
+                maxLength={128}
               />
-              <small>לפחות 12 תווים, אותיות וספרות</small>
             </label>
           )}
+          {session && (
+            <>
+              <label>
+                סיסמה חדשה
+                <PasswordInput
+                  aria-label="סיסמה חדשה"
+                  dir="ltr"
+                  autoComplete="new-password"
+                  minLength={12}
+                  maxLength={128}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  required
+                />
+                <small>לפחות 12 תווים, אות אחת וספרה אחת</small>
+              </label>
+              <label>
+                אימות סיסמה חדשה
+                <PasswordInput
+                  aria-label="אימות סיסמה חדשה"
+                  dir="ltr"
+                  autoComplete="new-password"
+                  maxLength={128}
+                  value={confirmation}
+                  onChange={(e) => setConfirmation(e.target.value)}
+                  required
+                />
+              </label>
+            </>
+          )}
           <ErrorBox message={error} />
+          {notice && <p role="status">{notice}</p>}
           <button className="button primary" disabled={busy}>
             <LogIn size={16} />
-            {busy ? 'מתחבר…' : session ? 'שמירת סיסמה' : 'כניסה'}
+            {session ? 'שמירת סיסמה' : busy ? 'מתחבר…' : 'כניסה'}
           </button>
+          {session && (
+            <button
+              type="button"
+              className="button secondary"
+              disabled={busy}
+              onClick={returnToLogin}
+            >
+              חזרה לכניסה
+            </button>
+          )}
           <footer>הגישה אישית ומוגבלת למשתמשים מורשים. הפעולות במערכת מתועדות.</footer>
         </form>
       </section>

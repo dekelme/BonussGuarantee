@@ -9,9 +9,12 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const data: unknown = await response.json();
+  const data: unknown = await response.json().catch(() => null);
   if (response.status === 401 || (path === '/auth/logout' && response.ok)) clearPreviewSelection();
-  if (response.status === 401 && !path.startsWith('/auth/'))
+  if (
+    response.status === 401 &&
+    (!path.startsWith('/auth/') || ['/auth/password', '/auth/logout'].includes(path))
+  )
     window.dispatchEvent(new Event('session-expired'));
   if (!response.ok)
     throw new Error(
@@ -19,6 +22,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
         ? String(data.error)
         : 'לא ניתן להשלים את הפעולה',
     );
+  if (data === null) throw new Error('לא התקבלה תשובה תקינה מהשרת. יש לנסות שוב.');
   return data as T;
 }
 export function useApi<T>(path: string | null, revision = 0) {
