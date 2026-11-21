@@ -19,6 +19,9 @@ it('matches the client quarterly examples and uses the calendar cutoff', () => {
   expect(calculateSettlement(oct, q4, 'quarterAccrued').periodMinor).toBe(250_000);
   expect(calculateSettlement(nov, q4, 'quarterAccrued').periodMinor).toBe(166_667);
   expect(calculateSettlement(oct, q4, 'quarterFull').periodMinor).toBe(1_000_000);
+  const nextQuarter = settlementPeriod('2027-01', 'quarterAccrued');
+  expect(calculateSettlement(oct, nextQuarter, 'quarterAccrued').periodMinor).toBe(250_000);
+  expect(calculateSettlement(oct, nextQuarter, 'quarterFull').periodMinor).toBe(0);
   expect(
     calculateSettlement(oct, settlementPeriod('2026-10', 'monthly'), 'monthly').periodMinor,
   ).toBe(83_333);

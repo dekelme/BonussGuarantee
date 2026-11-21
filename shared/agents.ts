@@ -93,6 +93,8 @@ export type CommissionEntry = {
   paymentReference: string | null;
 };
 export { commissionAmount } from './money';
+export const commissionQuarterFields = ['collected', 'due'] as const;
+export type CommissionQuarterField = (typeof commissionQuarterFields)[number];
 export function quarterDueOn(day: string) {
   const d = new Date(day + 'T00:00:00Z');
   const quarterEnd = new Date(

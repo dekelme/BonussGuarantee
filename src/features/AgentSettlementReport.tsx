@@ -42,6 +42,7 @@ export function AgentSettlementReport({
     revision,
   );
   const agents = useApi<{ id: string; name: string }[]>('/agents/options', revision);
+  const projected = !!data && data.period.endsOn > today();
   return (
     <section className="panel">
       <div className="filter-toolbar">
@@ -98,7 +99,11 @@ export function AgentSettlementReport({
               try {
                 const report = await api<Report>(query + '&export=true');
                 const { exportSettlements } = await import('../lib/export');
-                await exportSettlements(report.items, report.period.endsOn);
+                await exportSettlements(
+                  report.items,
+                  report.period.endsOn,
+                  report.period.endsOn > today(),
+                );
               } catch (e) {
                 setFailure((e as Error).message);
               } finally {
@@ -118,6 +123,12 @@ export function AgentSettlementReport({
       ) : (
         data && (
           <>
+            {projected && (
+              <p className="form-note">
+                אומדן לתקופה שטרם הסתיימה, לפי ערבויות שהונפקו. בהסכמים המבוססים על גבייה, האומדן
+                מבוסס על גבייה שתועדה עד כה. מועדי תשלום לתנועות מתועדות מופיעים בתנועות ותשלומים.
+              </p>
+            )}
             <dl className="portfolio-ledger">
               <div>
                 <dt>תקופת ההתחשבנות</dt>
@@ -126,7 +137,7 @@ export function AgentSettlementReport({
                 </dd>
               </div>
               <div>
-                <dt>עמלה לתקופה לפני מע״מ</dt>
+                <dt>{projected ? 'אומדן עמלה לתקופה לפני מע״מ' : 'עמלה לתקופה לפני מע״מ'}</dt>
                 <dd>{money(data.periodMinor)}</dd>
               </div>
             </dl>

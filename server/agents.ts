@@ -4,6 +4,7 @@ import {
   agentSchema,
   addMonths,
   commissionAmount,
+  commissionQuarterFields,
   quarterDueOn,
   type Agent,
   type AgentTerms,
@@ -416,6 +417,10 @@ agents.get('/commissions', async (c) => {
     bindings: string[] = [];
   const agentId = c.req.query('agentId'),
     quarter = c.req.query('quarter');
+  const quarterField = z
+    .enum(commissionQuarterFields)
+    .default('collected')
+    .parse(c.req.query('quarterField'));
   if (agentId) {
     conditions.push('ar.agentId=?');
     bindings.push(agentId);
@@ -429,7 +434,8 @@ agents.get('/commissions', async (c) => {
       .split('-Q');
     const year = Number(match[0]),
       q = Number(match[1]);
-    conditions.push('e.collectedOn>=? AND e.collectedOn<?');
+    const dateColumn = quarterField === 'due' ? 'e.dueOn' : 'e.collectedOn';
+    conditions.push(`${dateColumn}>=? AND ${dateColumn}<?`);
     bindings.push(
       `${year}-${String((q - 1) * 3 + 1).padStart(2, '0')}-01`,
       new Date(Date.UTC(year, q * 3, 1)).toISOString().slice(0, 10),
@@ -450,6 +456,7 @@ agents.get('/commissions', async (c) => {
         count: rows.results.length,
         agentId,
         quarter,
+        quarterField,
         unpaid: c.req.query('unpaid') === 'true',
       },
       reason: 'ייצוא Excel',

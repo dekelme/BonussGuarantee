@@ -332,7 +332,7 @@ describe('Authenticated application integration', () => {
     );
     addIndex.run('road-base', '240010', '2026-07', 100);
     addIndex.run('road-latest', '240010', '2026-09', 110);
-    addIndex.run('housing-base', '200010', '2026-07', 100);
+    addIndex.run('housing-base', '200010', '2026-08', 100);
     addIndex.run('housing-latest', '200010', '2026-09', 105);
     const created = await request(
       '/guarantees',
@@ -355,6 +355,11 @@ describe('Authenticated application integration', () => {
         .prepare('SELECT weightBps FROM index_components WHERE requestId=? ORDER BY weightBps')
         .all(id),
     ).toEqual([{ weightBps: 2000 }, { weightBps: 8000 }]);
+    const notice = await request(`/guarantees/${id}/payment-notice`, undefined, operator);
+    expect(notice.status).toBe(200);
+    const html = await notice.text();
+    expect(html).toMatch(/סלילה[^<]*80% · תקופת בסיס 2026-07/);
+    expect(html).toMatch(/בנייה[^<]*20% · תקופת בסיס 2026-08/);
     const path = '/guarantees/' + id + '/manual-fee';
     const override = { version: 1, amountMinor: 1250, reason: 'Agreed special fee' };
     expect((await request(path, override, operator)).status).toBe(403);
@@ -1992,9 +1997,22 @@ describe('Authenticated application integration', () => {
     expect(
       await (await request('/commissions?export=true&quarter=2026-Q3', undefined, manager)).json(),
     ).toEqual({ items: [] });
+    const quarter = '/commissions?quarter=2027-Q1&unpaid=true';
+    expect(await (await request(quarter, undefined, viewer)).json()).toMatchObject({
+      items: [],
+      summary: { total: 0 },
+    });
+    const due = quarter + '&quarterField=due&agentId=' + agentId;
+    expect(await (await request(due, undefined, viewer)).json()).toMatchObject({
+      summary: { total: 51 },
+      items: expect.arrayContaining([expect.objectContaining({ dueOn: '2027-01-30' })]),
+    });
+    const dueExport = await request(due + '&export=true', undefined, manager);
+    expect(dueExport.status).toBe(200);
+    expect(((await dueExport.json()) as { items: unknown[] }).items).toHaveLength(51);
     expect(
       db.prepare("SELECT COUNT(*) n FROM events WHERE action='ייצוא התחשבנות סוכנים'").get()?.n,
-    ).toBe(2);
+    ).toBe(3);
   }, 30000);
   it('rejects a renewal on the expiry date of the original contractual window', async () => {
     const manager = await login('manager'),
@@ -2210,11 +2228,16 @@ describe('Authenticated application integration', () => {
         version: 1,
         notes: 'Reviewed source',
       };
-      expect((await request('/documents', document, cookie)).status).toBe(201);
+      const createdDocument = await request('/documents', document, cookie);
+      expect(createdDocument.status).toBe(201);
+      const { id: documentId } = (await createdDocument.json()) as { id: string };
       const response = (await (await request(path, undefined, cookie)).json()) as {
-        documents: { notes: string; actor: string }[];
+        documents: { id: string; notes: string; actor: string }[];
       };
-      expect(response.documents[0]).toMatchObject({ notes: 'Reviewed source', actor: 'operator' });
+      expect(response.documents.find((d) => d.id === documentId)).toMatchObject({
+        notes: 'Reviewed source',
+        actor: 'operator',
+      });
       expect(
         (await request('/documents', { ...document, notes: 'Overwrite' }, cookie)).status,
       ).toBe(409);
@@ -2387,6 +2410,17 @@ describe('Authenticated application integration', () => {
     expect(html).toContain('&lt;script&gt;');
     expect(html).not.toContain('<script>');
     expect(html).toContain('נספח עמלות');
+    expect(html).toContain('סכום הערבות');
+    expect(html).not.toContain('scope="row">מסגרת<');
+    expect(html).not.toContain('תקופת בסיס');
+    expect(html).toContain('חתימת הלקוח');
+    expect(html).toContain('מספר חשבון להעברה רגילה');
+    expect(html).toContain('מספר זה״ב (IBAN)');
+    const internal = await (
+      await request(`/guarantees/${id}/payment-notice?view=internal`, undefined, cookie)
+    ).text();
+    expect(internal).toContain('scope="row">מסגרת<');
+    expect(internal).not.toContain('חתימת הלקוח');
   });
   it('allows admin numbering settings and applies them only to new immutable numbers', async () => {
     const cookie = await login('admin');

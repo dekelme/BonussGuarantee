@@ -3,6 +3,15 @@ import type { DocumentData } from '../shared/document-workflow';
 const amount = (minor: number) =>
   new Intl.NumberFormat('he-IL', { maximumFractionDigits: 2 }).format(minor / 100);
 const date = (s: string) => s.split('-').reverse().join('/');
+export async function guaranteeIndexBases(db: D1Database, requestId: string) {
+  const { results } = await db
+    .prepare(
+      'SELECT s.name,v.period,v.value,c.weightBps FROM index_components c JOIN index_values v ON v.id=c.baseValueId JOIN index_series s ON s.code=v.seriesCode WHERE c.requestId=? ORDER BY c.rowid',
+    )
+    .bind(requestId)
+    .all<{ name: string; period: string; value: number; weightBps: number }>();
+  return results;
+}
 export async function documentFields(
   db: D1Database,
   g: Guarantee,
@@ -21,14 +30,7 @@ export async function documentFields(
     .prepare('SELECT address FROM beneficiaries WHERE id=?')
     .bind(g.beneficiaryId)
     .first<{ address: string }>();
-  const bases = (
-    await db
-      .prepare(
-        'SELECT s.name,v.period,v.value,c.weightBps FROM index_components c JOIN index_values v ON v.id=c.baseValueId JOIN index_series s ON s.code=v.seriesCode WHERE c.requestId=? ORDER BY c.rowid',
-      )
-      .bind(g.id)
-      .all<{ name: string; period: string; value: number; weightBps: number }>()
-  ).results;
+  const bases = await guaranteeIndexBases(db, g.id);
   const indexation = bases.length
     ? bases.map((b) => b.name + ' (' + b.weightBps / 100 + '%)').join('; ')
     : 'ללא הצמדה';

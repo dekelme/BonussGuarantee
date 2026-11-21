@@ -220,7 +220,11 @@ export async function exportCommissions(rows: CommissionEntry[]) {
   ]);
 }
 
-export async function exportSettlements(entries: AgentSettlement[], endsOn: string) {
+export async function exportSettlements(
+  entries: AgentSettlement[],
+  endsOn: string,
+  projected: boolean,
+) {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('תחשיב התחשבנות', {
     views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }],
@@ -236,7 +240,11 @@ export async function exportSettlements(entries: AgentSettlement[], endsOn: stri
     { header: 'עמלה מלאה בש״ח', key: 'full', width: 25 },
     { header: 'עמלה עד סוף התקופה בש״ח', key: 'cumulative', width: 30 },
     { header: 'עמלה מתקופות קודמות בש״ח', key: 'before', width: 31 },
-    { header: 'עמלה לתקופה לפני מע״מ בש״ח', key: 'total', width: 33 },
+    {
+      header: projected ? 'אומדן עמלה לתקופה לפני מע״מ בש״ח' : 'עמלה לתקופה לפני מע״מ בש״ח',
+      key: 'total',
+      width: 38,
+    },
   ];
   for (const e of entries) {
     sheet.addRow({

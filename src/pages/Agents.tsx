@@ -4,8 +4,10 @@ import { updateView, useQueryState } from '../lib/query-state';
 import { useState, type FormEvent } from 'react';
 import {
   settlementMethods,
+  commissionQuarterFields,
   type Agent,
   type CommissionEntry,
+  type CommissionQuarterField,
   type Referral,
 } from '../../shared/agents';
 import { can, today, type User } from '../../shared/domain';
@@ -388,14 +390,26 @@ function CommissionReport({
   externalRevision: number;
 }) {
   const [quarterInput, setQuarterInput] = useQueryState('commissions.quarter', ''),
+    [quarterField, setQuarterField] = useQueryState<CommissionQuarterField>(
+      'commissions.quarterField',
+      'collected',
+      commissionQuarterFields,
+    ),
     [exporting, setExporting] = useState(false),
     [exportError, setExportError] = useState(''),
     [unpaid, setUnpaid] = useQueryState('commissions.unpaid', false),
     [page, setPage] = useQueryState('commissions.page', 1),
     [revision, setRevision] = useState(0);
-  const quarter = quarterInput.replace(/^(Q[1-4])-(\d{4})$/, '$2-$1');
+  const quarter = quarterInput.trim().replace(/^(Q[1-4])-(\d{4})$/, '$2-$1');
   const validQuarter = !quarter || /^\d{4}-Q[1-4]$/.test(quarter);
-  const query = '/commissions?' + new URLSearchParams({ agentId, quarter, unpaid: String(unpaid) });
+  const query =
+    '/commissions?' +
+    new URLSearchParams({ agentId, quarter, quarterField, unpaid: String(unpaid) });
+  const quarterParts = /^(20\d{2})-Q([1-4])$/.exec(quarter);
+  const quarterStartMonths = ['01', '04', '07', '10'];
+  const settlementMonth = quarterParts
+    ? `${quarterParts[1]}-${quarterStartMonths[Number(quarterParts[2]) - 1]}`
+    : null;
   const { data, error, loading } = useApi<{
     items: CommissionEntry[];
     summary: { total: number; commissionMinor: number; totalMinor: number; unpaidMinor: number };
@@ -403,7 +417,19 @@ function CommissionReport({
   return (
     <section className="panel">
       <div className="filter-toolbar">
-        <Field label="רבעון גבייה (למשל 2026-Q4)">
+        <Field label="סינון רבעון לפי">
+          <select
+            value={quarterField}
+            onChange={(e) => {
+              setQuarterField(e.target.value as CommissionQuarterField);
+              setPage(1);
+            }}
+          >
+            <option value="collected">מועד גבייה בפועל</option>
+            <option value="due">מועד תשלום צפוי לסוכן</option>
+          </select>
+        </Field>
+        <Field label="רבעון (למשל 2027-Q1)">
           <input
             dir="ltr"
             placeholder="כל הרבעונים"
@@ -447,6 +473,29 @@ function CommissionReport({
             }}
           >
             {exporting ? 'מכין קובץ…' : 'ייצוא תנועות Excel'}
+          </button>
+        )}
+      </div>
+      <div className="inline-actions">
+        <p className="form-note">
+          {quarterField === 'due'
+            ? 'מוצגות תנועות שתועדו לפי מועד התשלום הצפוי לסוכן.'
+            : 'מוצגות תנועות לפי מועד הגבייה מהלקוח. לתשלומים שצפויים ברבעון הבא, בחרו מועד תשלום צפוי לסוכן.'}
+        </p>
+        {settlementMonth && (
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() =>
+              updateView({
+                'agents.tab': 'settlements',
+                'settlement.month': settlementMonth,
+                'settlement.method': 'quarterAccrued',
+                'settlement.page': 1,
+              })
+            }
+          >
+            חישוב עמלה לרבעון שנבחר
           </button>
         )}
       </div>
