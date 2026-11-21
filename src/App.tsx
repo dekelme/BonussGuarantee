@@ -19,7 +19,7 @@ import {
   X,
   UsersRound,
 } from 'lucide-react';
-import { statuses, type Bootstrap, type Portfolio } from '../shared/domain';
+import { statuses, type Bootstrap, type Guarantee, type Portfolio } from '../shared/domain';
 import { api, useApi } from './lib/api';
 import { Loading, ErrorBox } from './components/ui';
 import { Dashboard } from './pages/Dashboard';
@@ -65,7 +65,7 @@ export default function App() {
       undefined,
       'push',
     ),
-    [newRequest, setNewRequest] = useState(false),
+    [newRequest, setNewRequest] = useState<boolean | Guarantee>(false),
     [entity, setEntity] = useState<EntityKind>();
   const [selectedFacility, setSelectedFacility] = useQueryState<string | undefined>(
     'facility',
@@ -299,6 +299,7 @@ export default function App() {
       {b && newRequest && (
         <NewGuarantee
           bootstrap={b}
+          template={typeof newRequest === 'object' ? newRequest : undefined}
           onClose={() => setNewRequest(false)}
           onSaved={(id) => {
             setNewRequest(false);
@@ -307,7 +308,7 @@ export default function App() {
           }}
         />
       )}
-      {b && selected && (
+      {b && selected && !newRequest && (
         <GuaranteeDetail
           key={selected}
           id={selected}
@@ -315,6 +316,7 @@ export default function App() {
           revision={revision}
           onClose={() => setSelected(undefined)}
           onChanged={refresh}
+          onReuse={setNewRequest}
         />
       )}
       {b && selectedFacility && !selected && (

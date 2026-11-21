@@ -117,6 +117,7 @@ export interface Facility {
   version: number;
 }
 export interface Pricing {
+  manualFee?: { amountMinor: number; reason: string };
   startsOn?: string;
   endsOn?: string;
   minFeeMinor?: number;
@@ -136,6 +137,22 @@ export interface Pricing {
   vatBps: number;
   vatMinor: number;
   totalMinor: number;
+}
+export function withManualFee(pricing: Pricing, manualFee?: Pricing['manualFee'] | null): Pricing {
+  const { manualFee: _previousFee, ...base } = pricing;
+  const minFeeMinor = base.minFeeMinor ?? (base.minimumApplied ? base.feeMinor : 0);
+  const feeMinor = manualFee?.amountMinor ?? Math.max(base.calculatedMinor, minFeeMinor);
+  const subtotal = feeMinor + base.documentFeeMinor;
+  const vatMinor = Math.round((subtotal * base.vatBps) / 10000);
+  return {
+    ...base,
+    ...(manualFee ? { manualFee } : {}),
+    feeMinor,
+    minFeeMinor,
+    minimumApplied: !manualFee && feeMinor > base.calculatedMinor,
+    vatMinor,
+    totalMinor: subtotal + vatMinor,
+  };
 }
 export interface Guarantee {
   ownerId?: string;
@@ -216,6 +233,8 @@ export interface Alert {
   owner: string;
 }
 export interface Bootstrap {
+  vatBps?: number;
+  vatSync?: { checkedAt: string; succeeded: number } | null;
   industrySectors?: string[];
   user: User;
   demo: boolean;
@@ -279,12 +298,35 @@ export const requestSchema = z
         minFeeMinor: z.number().int().min(0),
         documentFeeMinor: z.number().int().min(0),
         minDocumentFeeMinor: z.number().int().min(0).default(0),
-        vatBps: z.number().int().min(0).max(10000),
+        vatBps: z.number().int().min(0).max(10000).optional(),
       })
       .optional(),
     beneficiaryId: text,
     additionalBeneficiaryIds: z.array(text).max(2).optional(),
     initialIndexBaseId: text.nullable().optional(),
+    initialIndexComponents: z
+      .array(
+        z.object({
+          baseValueId: text.nullable(),
+          weightBps: z.number().int().positive().max(10000),
+        }),
+      )
+      .max(8)
+      .refine(
+        (parts) =>
+          !parts.length ||
+          (new Set(parts.map((part) => part.baseValueId)).size === parts.length &&
+            parts.reduce((sum, part) => sum + part.weightBps, 0) === 10000),
+        'יש לבחור רכיבים שונים במשקל כולל של 100%',
+      )
+      .optional(),
+    manualFee: z
+      .object({
+        amountMinor: z.number().int().min(0).max(1_000_000_000_000),
+        reason: z.string().trim().min(3).max(1000),
+      })
+      .nullable()
+      .optional(),
     formDraftId: z.uuid().optional(),
     type: z.enum(Object.keys(guaranteeTypes) as [GuaranteeType, ...GuaranteeType[]]),
     principalMinor: amount,
@@ -340,7 +382,7 @@ export const facilitySchema = z
     minFeeMinor: z.number().int().min(0),
     documentFeeMinor: z.number().int().min(0),
     minDocumentFeeMinor: z.number().int().min(0).default(0),
-    vatBps: z.number().int().min(0).max(10000),
+    vatBps: z.number().int().min(0).max(10000).optional(),
     allowedTypes: z
       .array(z.enum(Object.keys(guaranteeTypes) as [GuaranteeType, ...GuaranteeType[]]))
       .min(1),
@@ -391,6 +433,7 @@ export function price(
   f: Pick<Facility, 'annualRateBps' | 'minFeeMinor' | 'documentFeeMinor' | 'vatBps'> &
     Partial<Facility>,
   type = '',
+  manualFee?: Pricing['manualFee'] | null,
 ): Pricing {
   const days = dayCount(startsOn, endsOn);
   if (
@@ -432,7 +475,7 @@ export function price(
       ? uncappedDocumentFeeMinor
       : Math.min(uncappedDocumentFeeMinor, f.maxDocumentFeeMinor);
   const vatMinor = Math.round(((feeMinor + documentFeeMinor) * f.vatBps) / 10000);
-  return {
+  const pricing: Pricing = {
     principalMinor,
     days,
     startsOn,
@@ -453,6 +496,7 @@ export function price(
     vatMinor,
     totalMinor: feeMinor + documentFeeMinor + vatMinor,
   };
+  return manualFee ? withManualFee(pricing, manualFee) : pricing;
 }
 export function validateFacility(
   input: RequestInput,
@@ -462,29 +506,41 @@ export function validateFacility(
 ) {
   return [
     {
+      id: 'company',
       label: 'חברה מורשית או אושר שיוך חיצוני',
       pass:
         f.companyIds.includes(input.companyId) ||
         (!!input.outsideCompanyAcknowledged && input.ownerId === f.companyId),
     },
     {
+      id: 'facility',
       label: 'מסגרת פעילה ובתוקף',
       pass:
         (f.status === 'active' || (options.existingGuarantee === true && f.status === 'runoff')) &&
         f.expiresOn >= today() &&
         (!f.startsOn || f.startsOn <= input.startsOn),
     },
-    { label: 'סוג ערבות מותר', pass: f.allowedTypes.includes(input.type) },
+    { id: 'type', label: 'סוג ערבות מותר', pass: f.allowedTypes.includes(input.type) },
     {
+      id: 'amount',
       label: 'סכום בגבולות המסגרת',
       pass: input.principalMinor >= f.minMinor && input.principalMinor <= f.maxMinor,
     },
-    { label: 'תקופה מותרת', pass: dayCount(input.startsOn, input.endsOn) <= f.maxDays },
-    { label: 'יתרה פנויה מספקת', pass: input.principalMinor <= f.availableMinor + ownReservation },
-    { label: 'תאריך סיום עתידי', pass: input.endsOn >= today() },
+    {
+      id: 'duration',
+      label: 'תקופה מותרת',
+      pass: dayCount(input.startsOn, input.endsOn) <= f.maxDays,
+    },
+    {
+      id: 'capacity',
+      label: 'יתרה פנויה מספקת',
+      pass: input.principalMinor <= f.availableMinor + ownReservation,
+    },
+    { id: 'expiry', label: 'תאריך סיום עתידי', pass: input.endsOn >= today() },
     ...(f.committeeRequired
       ? [
           {
+            id: 'committee',
             label: 'אישור ועדה בתוקף',
             pass:
               !!f.committee &&
@@ -492,6 +548,7 @@ export function validateFacility(
               f.committee.expiresOn >= today(),
           },
           {
+            id: 'committeeLimit',
             label: 'ניצול מחויב בגבולות אישור הוועדה',
             pass:
               !!f.committee &&

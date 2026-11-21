@@ -3,6 +3,13 @@ import { safeUrl } from './domain';
 
 const text = z.string().trim().min(1).max(200);
 const rate = z.number().int().min(0).max(10000);
+export const settlementMethods = {
+  monthly: 'התחשבנות חודשית מצטברת',
+  bimonthly: 'התחשבנות דו חודשית מצטברת',
+  quarterAccrued: 'התחשבנות רבעונית מצטברת',
+  quarterFull: 'התחשבנות רבעונית',
+} as const;
+export type SettlementMethod = keyof typeof settlementMethods;
 export const agentSchema = z
   .object({
     name: text,
@@ -17,6 +24,10 @@ export const agentSchema = z
     renewalMonths: z.number().int().min(0).max(120),
     notes: z.string().max(4000),
     active: z.boolean(),
+    settlementMethod: z
+      .enum(['legacy', 'monthly', 'bimonthly', 'quarterAccrued', 'quarterFull'])
+      .default('legacy'),
+    settlementBasis: z.enum(['collected', 'principal']).default('collected'),
   })
   .refine((x) => !x.endsOn || x.endsOn >= x.startsOn, { message: 'סיום ההסכם קודם לתחילתו' });
 export type Agent = Omit<z.infer<typeof agentSchema>, 'active'> & {
@@ -33,7 +44,8 @@ export type AgentTerms = Pick<
   | 'renewalRateBps'
   | 'renewalMonths'
   | 'version'
->;
+> &
+  Partial<Pick<Agent, 'settlementMethod' | 'settlementBasis'>>;
 export type Referral = {
   id: string;
   requestId: string;

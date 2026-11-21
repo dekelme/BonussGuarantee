@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { Hono } from 'hono';
 import {
   actionLabels,
+  can,
   canReviewRecord,
   changeSchema,
   nextStatus,
@@ -13,6 +14,7 @@ import {
   requestSchema,
   today,
   validateFacility,
+  withManualFee,
   type Facility,
 } from '../shared/domain';
 import { deny, requirePermission, pageNumber, type AppContext } from './http';
@@ -33,6 +35,8 @@ import { isReleaseAction, releaseEligibleOn } from '../shared/release';
 import { getIssuanceReadiness } from './issuance';
 import { creditClasses, isSelectableCreditClass } from '../shared/credit-conversion';
 import { defaultAlertOn } from '../shared/development';
+import { getVatBps } from './vat';
+import { reverseCreditOnCancellation } from './customer-credit';
 export const guarantees = new Hono<AppContext>();
 guarantees.get('/request-form-draft', async (c) => {
   const user = c.get('user');
@@ -191,6 +195,7 @@ guarantees.post('/guarantees', async (c) => {
   )
     deny('בעל המסגרת אינו פעיל', 422);
   const standaloneId = crypto.randomUUID();
+  const vatBps = await getVatBps(c.env.DB);
   const f = standalone
     ? {
         id: standaloneId,
@@ -206,6 +211,7 @@ guarantees.post('/guarantees', async (c) => {
         maxDays: 3650,
         allowedTypes: [input.type],
         ...input.standaloneTerms!,
+        vatBps,
         pricingBasis: 360 as const,
         activeMinor: 0,
         reservedMinor: 0,
@@ -225,11 +231,18 @@ guarantees.post('/guarantees', async (c) => {
   const failures = validateFacility(input, f!).filter((v) => !v.pass);
   if (failures.length) deny(failures.map((v) => v.label).join(' · '), 422);
   const id = crypto.randomUUID();
-  const initialIndex = input.initialIndexBaseId
-    ? await calculateValuation(c.env.DB, id, input.principalMinor, [
-        { weightBps: 10000, baseValueId: input.initialIndexBaseId },
-      ])
+  const parts =
+    input.initialIndexComponents ??
+    (input.initialIndexBaseId ? [{ weightBps: 10000, baseValueId: input.initialIndexBaseId }] : []);
+  const initialIndex = parts.length
+    ? await calculateValuation(c.env.DB, id, input.principalMinor, parts)
     : null;
+  if (
+    initialIndex &&
+    new Set(initialIndex.snapshot.map((part) => part.series)).size !== parts.length
+  )
+    deny('כל מדד יכול להופיע פעם אחת בלבד', 422);
+  if (input.manualFee) requirePermission(user, 'sensitive');
   const receiptStatements = await receivedDocumentStatements(
     c.env.DB,
     id,
@@ -237,7 +250,14 @@ guarantees.post('/guarantees', async (c) => {
     'request',
     receipt,
   );
-  const pricing = price(input.principalMinor, input.startsOn, input.endsOn, f!, input.type);
+  const pricing = price(
+    input.principalMinor,
+    input.startsOn,
+    input.endsOn,
+    { ...f, vatBps },
+    input.type,
+    input.manualFee,
+  );
   const standaloneStatements = standalone
     ? [
         c.env.DB.prepare(
@@ -329,9 +349,11 @@ guarantees.post('/guarantees', async (c) => {
         ),
         ...(initialIndex
           ? [
-              c.env.DB.prepare(
-                'INSERT INTO index_components(id,requestId,weightBps,baseValueId) VALUES(?,?,?,?)',
-              ).bind(crypto.randomUUID(), id, 10000, input.initialIndexBaseId),
+              ...parts.map((part) =>
+                c.env.DB.prepare(
+                  'INSERT INTO index_components(id,requestId,weightBps,baseValueId) VALUES(?,?,?,?)',
+                ).bind(crypto.randomUUID(), id, part.weightBps, part.baseValueId),
+              ),
               calculationStatement(c.env.DB, id, input.principalMinor, initialIndex, user.id),
             ]
           : []),
@@ -422,7 +444,18 @@ guarantees.post('/guarantees/:id/draft', async (c) => {
     deny('שינוי סכום עסקה ללא מסגרת מחייב בקשה חדשה', 422);
   const failures = validateFacility(x, f).filter((v) => !v.pass);
   if (failures.length) deny(failures.map((v) => v.label).join(' · '), 422);
-  const pricing = price(x.principalMinor, x.startsOn, x.endsOn, f, x.type);
+  const priorFee = g.pricing.manualFee ?? null;
+  const manualFee = x.manualFee === undefined ? priorFee : x.manualFee;
+  if (JSON.stringify(manualFee) !== JSON.stringify(priorFee) && !can(user.role, 'sensitive'))
+    deny('נדרשת הרשאת מנהל לקביעת עמלה ידנית', 403);
+  const pricing = price(
+    x.principalMinor,
+    x.startsOn,
+    x.endsOn,
+    { ...f, vatBps: g.pricing.vatBps },
+    x.type,
+    manualFee,
+  );
   const valuation =
     x.principalMinor !== g.principalMinor
       ? await calculateValuation(c.env.DB, id, x.principalMinor)
@@ -470,6 +503,50 @@ guarantees.post('/guarantees/:id/draft', async (c) => {
     ),
   );
   return c.json({ id });
+});
+guarantees.post('/guarantees/:id/manual-fee', async (c) => {
+  const user = c.get('user');
+  requirePermission(user, 'sensitive');
+  const x = z
+    .object({
+      version: z.number().int().positive(),
+      amountMinor: z.number().int().min(0).max(1e12).nullable(),
+      reason: z.string().trim().min(3).max(1000),
+    })
+    .parse(await c.req.json());
+  const id = c.req.param('id'),
+    db = c.env.DB,
+    g = await getGuarantee(db, id);
+  if (!g) deny('הערבות לא נמצאה', 404);
+  if (g.facilityKind === 'standalone' || !['draft', 'approval'].includes(g.status))
+    deny('עמלה ידנית זמינה לערבות במסגרת לפני אישור לתשלום', 422);
+  if (x.amountMinor === null && !g.pricing.manualFee) deny('לא הוגדרה עמלה ידנית', 422);
+  const pricing = withManualFee(
+    g.pricing,
+    x.amountMinor === null
+      ? null
+      : {
+          amountMinor: x.amountMinor,
+          reason: x.reason,
+        },
+  );
+  await db.batch(
+    versionedStatements(db, 'requests', id, x.version, [
+      db
+        .prepare('UPDATE requests SET pricing=?,version=version+1 WHERE id=?')
+        .bind(JSON.stringify(pricing), id),
+      eventStatement(db, {
+        entityType: 'guarantee',
+        entityId: id,
+        actor: user.id,
+        action: x.amountMinor === null ? 'חזרה לתעריף המסגרת' : 'קביעת עמלה ידנית לערבות',
+        before: g.pricing,
+        after: pricing,
+        reason: x.reason,
+      }),
+    ]),
+  );
+  return c.json({ pricing });
 });
 guarantees.post('/guarantees/:id/actions', async (c) => {
   const user = c.get('user');
@@ -606,6 +683,9 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
       id,
       input.version,
     ),
+    ...(input.action === 'cancel'
+      ? [reverseCreditOnCancellation(c.env.DB, id, user.id, input.reason)]
+      : []),
     eventStatement(c.env.DB, {
       entityType: 'guarantee',
       entityId: id,

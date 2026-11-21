@@ -15,6 +15,8 @@ import { guarantees } from './guarantees';
 import { documents } from './documents';
 import { alerts } from './alerts';
 import { agents } from './agents';
+import { agentSettlements } from './agent-settlements';
+import { customerCredit } from './customer-credit';
 import { history } from './history';
 import { issuance } from './issuance';
 import { getEvents, getFacilities } from './db';
@@ -28,6 +30,7 @@ import { amendments } from './amendments';
 import { applyRolePreview } from './role-preview';
 import { ROLE_PREVIEW_HEADER } from '../shared/role-preview';
 import { industrySectorRoutes } from './industry-sectors';
+import { getVatBps, syncVat } from './vat';
 const app = new Hono<AppContext>();
 app.use('/api/*', async (c, next) =>
   bodyLimit({
@@ -107,21 +110,31 @@ app.route('/api', trackingExport);
 app.route('/api', amendments);
 app.route('/api', alerts);
 app.route('/api', agents);
+app.route('/api', agentSettlements);
+app.route('/api', customerCredit);
 app.route('/api', history);
 app.route('/api', issuance);
 app.route('/api', developmentReports);
 app.get('/api/bootstrap', async (c) => {
-  const [companies, beneficiaries, fronters, facilities, industrySectors] = await Promise.all([
-    c.env.DB.prepare('SELECT * FROM companies ORDER BY name').all<Company>(),
-    c.env.DB.prepare('SELECT * FROM beneficiaries ORDER BY name').all<Beneficiary>(),
-    c.env.DB.prepare('SELECT * FROM fronters ORDER BY name').all<Fronter>(),
-    getFacilities(c.env.DB),
-    c.env.DB.prepare('SELECT name FROM industry_sectors WHERE active=1 ORDER BY rowid').all<{
-      name: string;
-    }>(),
-  ]);
+  const [companies, beneficiaries, fronters, facilities, industrySectors, vatBps, vatSync] =
+    await Promise.all([
+      c.env.DB.prepare('SELECT * FROM companies ORDER BY name').all<Company>(),
+      c.env.DB.prepare('SELECT * FROM beneficiaries ORDER BY name').all<Beneficiary>(),
+      c.env.DB.prepare('SELECT * FROM fronters ORDER BY name').all<Fronter>(),
+      getFacilities(c.env.DB),
+      c.env.DB.prepare('SELECT name FROM industry_sectors WHERE active=1 ORDER BY rowid').all<{
+        name: string;
+      }>(),
+      getVatBps(c.env.DB),
+      c.env.DB.prepare('SELECT checkedAt,succeeded FROM vat_sync_status WHERE id=1').first<{
+        checkedAt: string;
+        succeeded: number;
+      }>(),
+    ]);
   return c.json({
     user: c.get('user'),
+    vatBps,
+    vatSync,
     industrySectors: industrySectors.results.map((sector) => sector.name),
     demo: c.env.ENVIRONMENT === 'development' && c.env.LOCAL_DEMO === 'true',
     companies: companies.results,
@@ -151,6 +164,8 @@ app.onError((err, c) => {
       { error: 'להחזר נדרשים החזרת ערבות פיזית ומכתב ביטול מהמוטב, מאומתים בידי מנהל' },
       422,
     );
+  if (err.message.includes('CUSTOMER_CREDIT_INVALID'))
+    return c.json({ error: 'יתרת הזכות או היתרה לתשלום אינה מספיקה לקיזוז המבוקש' }, 422);
   if (err.message.includes('AMENDMENT_DOCUMENTS_REQUIRED'))
     return c.json(
       {
@@ -207,6 +222,13 @@ export default {
       console.info(
         JSON.stringify({ event: 'automatic_expiry_release', released: release.released }),
       );
-    if (_event.cron === '0 17 * * *') await syncAll(env.DB);
+    if (_event.cron === '0 17 * * *') {
+      await Promise.all([
+        syncAll(env.DB),
+        syncVat(env.DB).catch((error: Error) =>
+          console.error(JSON.stringify({ event: 'vat_sync_failed', message: error.message })),
+        ),
+      ]);
+    }
   },
 };

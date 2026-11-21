@@ -1,6 +1,7 @@
 import { NumberInput } from '../components/NumberInput';
 import { ResourceReference } from '../components/ResourceReference';
 import { facilityStatuses, effectiveFacilityStatus } from '../../shared/facility-status';
+import { vatStatusText } from '../../shared/vat';
 import { useQueryState } from '../lib/query-state';
 import { DocumentsPanel } from './DocumentsPanel';
 import { HistoryPanel } from './HistoryPanel';
@@ -166,29 +167,36 @@ export function FacilityDetail({
                       </dl>
                     )}
                     {tab === 'companies' && (
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>חברה מורשית</th>
-                            <th>ח.פ.</th>
-                            <th>קבוצה</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {bootstrap.companies
-                            .filter((c) => f.companyIds.includes(c.id))
-                            .map((c) => (
-                              <tr key={c.id}>
-                                <td>
-                                  {c.name}
-                                  {c.id === f.companyId ? ' · לווה ראשי' : ''}
-                                </td>
-                                <td>{c.registration}</td>
-                                <td>{c.groupName}</td>
-                              </tr>
-                            ))}
-                        </tbody>
-                      </table>
+                      <div
+                        className="table-scroll"
+                        role="region"
+                        aria-label="חברות מורשות במסגרת"
+                        tabIndex={0}
+                      >
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>חברה מורשית</th>
+                              <th>ח.פ.</th>
+                              <th>קבוצה</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {bootstrap.companies
+                              .filter((c) => f.companyIds.includes(c.id))
+                              .map((c) => (
+                                <tr key={c.id}>
+                                  <td>
+                                    {c.name}
+                                    {c.id === f.companyId ? ' · לווה ראשי' : ''}
+                                  </td>
+                                  <td>{c.registration}</td>
+                                  <td>{c.groupName}</td>
+                                </tr>
+                              ))}
+                          </tbody>
+                        </table>
+                      </div>
                     )}
                     {tab === 'conditions' && (
                       <>
@@ -221,7 +229,7 @@ export function FacilityDetail({
                             ['עמלת מינימום לערבות', money(f.minFeeMinor)],
                             ['מינימום לעריכת מסמכים', money(f.minDocumentFeeMinor ?? 0)],
                             ['עמלת מסמכים', money(f.documentFeeMinor)],
-                            ['מע״מ', `${f.vatBps / 100}%`],
+                            ['מע״מ', `${(bootstrap.vatBps ?? f.vatBps) / 100}%`],
                           ].map(([k, v]) => (
                             <div key={k}>
                               <dt>{k}</dt>
@@ -259,35 +267,44 @@ export function FacilityDetail({
               {tab === 'collateral' && (
                 <>
                   {editable && <RecordForm kind="collateral" id={id} onSaved={changed} />}
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>בטוחה</th>
-                        <th>סכום / שיעור</th>
-                        <th>תוקף</th>
-                        <th>מסמך</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.collateral.map((x) => (
-                        <tr key={x.id}>
-                          <td>
-                            {x.kind}
-                            <small>{x.description}</small>
-                          </td>
-                          <td>
-                            {money(x.amountMinor)} / {x.percentageBps / 100}%
-                          </td>
-                          <td>{date(x.expiresOn)}</td>
-                          <td>
-                            {x.url && (
-                              <ResourceReference reference={x.url}>מסמך בטוחה ↗</ResourceReference>
-                            )}
-                          </td>
+                  <div
+                    className="table-scroll"
+                    role="region"
+                    aria-label="בטוחות המסגרת"
+                    tabIndex={0}
+                  >
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>בטוחה</th>
+                          <th>סכום / שיעור</th>
+                          <th>תוקף</th>
+                          <th>מסמך</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {data.collateral.map((x) => (
+                          <tr key={x.id}>
+                            <td>
+                              {x.kind}
+                              <small>{x.description}</small>
+                            </td>
+                            <td>
+                              {money(x.amountMinor)} / {x.percentageBps / 100}%
+                            </td>
+                            <td>{date(x.expiresOn)}</td>
+                            <td>
+                              {x.url && (
+                                <ResourceReference reference={x.url}>
+                                  מסמך בטוחה ↗
+                                </ResourceReference>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                   {!data.collateral.length && <Empty text="טרם הוזנו בטוחות" />}
                 </>
               )}
@@ -299,37 +316,44 @@ export function FacilityDetail({
                       : 'אישור ועדה אינו מוגדר כחובה במסגרת זו. ניתן לשנות זאת בלשונית התנאים.'}
                   </p>
                   {editable && <RecordForm kind="approvals" id={id} onSaved={changed} />}
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>גורם מאשר</th>
-                        <th>מועד אישור</th>
-                        <th>סכום מאושר</th>
-                        <th>תוקף</th>
-                        <th>מגבלות</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.approvals.map((x) => (
-                        <tr key={x.id}>
-                          <td>
-                            {x.approver}
-                            {x.url && (
-                              <small>
-                                <ResourceReference reference={x.url}>
-                                  מסמך אישור ↗
-                                </ResourceReference>
-                              </small>
-                            )}
-                          </td>
-                          <td>{date(x.approvedOn)}</td>
-                          <td>{money(x.limitMinor)}</td>
-                          <td>{date(x.expiresOn)}</td>
-                          <td>{x.restrictions}</td>
+                  <div
+                    className="table-scroll"
+                    role="region"
+                    aria-label="אישורי הוועדה"
+                    tabIndex={0}
+                  >
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>גורם מאשר</th>
+                          <th>מועד אישור</th>
+                          <th>סכום מאושר</th>
+                          <th>תוקף</th>
+                          <th>מגבלות</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {data.approvals.map((x) => (
+                          <tr key={x.id}>
+                            <td>
+                              {x.approver}
+                              {x.url && (
+                                <small>
+                                  <ResourceReference reference={x.url}>
+                                    מסמך אישור ↗
+                                  </ResourceReference>
+                                </small>
+                              )}
+                            </td>
+                            <td>{date(x.approvedOn)}</td>
+                            <td>{money(x.limitMinor)}</td>
+                            <td>{date(x.expiresOn)}</td>
+                            <td>{x.restrictions}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                   {!data.approvals.length && <Empty text="טרם נקלטו אישורי ועדה" />}
                 </>
               )}
@@ -391,7 +415,6 @@ function FacilityEditor({
         minFeeMinor: Math.round(n('minFeeMinor') * 100),
         documentFeeMinor: Math.round(n('documentFeeMinor') * 100),
         minDocumentFeeMinor: Math.round(n('minDocumentFeeMinor') * 100),
-        vatBps: Math.round(n('vatBps') * 100),
         allowedTypes: form.getAll('allowedTypes'),
         underwritingNotes: s('underwritingNotes'),
         committeeRequired: form.has('committeeRequired') ? 1 : 0,
@@ -449,7 +472,6 @@ function FacilityEditor({
             ['minFeeMinor', 'עמלת מינימום לערבות ₪', f.minFeeMinor / 100],
             ['minDocumentFeeMinor', 'מינימום לעריכת מסמכים ₪', (f.minDocumentFeeMinor ?? 0) / 100],
             ['documentFeeMinor', 'עמלת מסמכים ₪', f.documentFeeMinor / 100],
-            ['vatBps', 'מע״מ %', f.vatBps / 100],
           ] as const
         ).map(([name, label, value]) => (
           <Field key={name} label={label}>
@@ -467,6 +489,9 @@ function FacilityEditor({
             )}
           </Field>
         ))}
+        <Field label="מע״מ (%)" hint={vatStatusText(bootstrap.vatSync)}>
+          <input readOnly value={(bootstrap.vatBps ?? f.vatBps) / 100} />
+        </Field>
         <fieldset className="span-2">
           <legend>חברות מורשות</legend>
           <CompanySelection

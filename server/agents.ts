@@ -39,6 +39,9 @@ agents.get('/agents', async (c) => {
   ]);
   return c.json({ items: rows.results, total: count?.total ?? 0, page, pageSize: 50 });
 });
+agents.get('/agents/options', async (c) =>
+  c.json((await c.env.DB.prepare('SELECT id,name FROM agents ORDER BY name,id').all()).results),
+);
 agents.post('/agents', async (c) => {
   const user = c.get('user');
   if (!['admin', 'manager'].includes(user.role))
@@ -47,7 +50,7 @@ agents.post('/agents', async (c) => {
     id = crypto.randomUUID();
   await c.env.DB.batch([
     c.env.DB.prepare(
-      'INSERT INTO agents(id,name,registration,email,phone,agreementUrl,startsOn,endsOn,initialRateBps,renewalRateBps,renewalMonths,notes,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO agents(id,name,registration,email,phone,agreementUrl,startsOn,endsOn,initialRateBps,renewalRateBps,renewalMonths,notes,active,settlementMethod,settlementBasis) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     ).bind(
       id,
       x.name,
@@ -62,6 +65,8 @@ agents.post('/agents', async (c) => {
       x.renewalMonths,
       x.notes,
       Number(x.active),
+      x.settlementMethod,
+      x.settlementBasis,
     ),
     eventStatement(c.env.DB, {
       entityType: 'agent',
@@ -87,7 +92,7 @@ agents.post('/agents/:id', async (c) => {
   await c.env.DB.batch(
     versionedStatements(c.env.DB, 'agents', id, meta.version, [
       c.env.DB.prepare(
-        'UPDATE agents SET name=?,registration=?,email=?,phone=?,agreementUrl=?,startsOn=?,endsOn=?,initialRateBps=?,renewalRateBps=?,renewalMonths=?,notes=?,active=?,version=version+1 WHERE id=?',
+        'UPDATE agents SET name=?,registration=?,email=?,phone=?,agreementUrl=?,startsOn=?,endsOn=?,initialRateBps=?,renewalRateBps=?,renewalMonths=?,notes=?,active=?,settlementMethod=?,settlementBasis=?,version=version+1 WHERE id=?',
       ).bind(
         x.name,
         x.registration,
@@ -101,6 +106,8 @@ agents.post('/agents/:id', async (c) => {
         x.renewalMonths,
         x.notes,
         Number(x.active),
+        raw.settlementMethod === undefined ? before.settlementMethod : x.settlementMethod,
+        raw.settlementBasis === undefined ? before.settlementBasis : x.settlementBasis,
         id,
       ),
       eventStatement(c.env.DB, {
@@ -179,6 +186,8 @@ agents.post('/guarantees/:id/referrals', async (c) => {
     initialRateBps: agent.initialRateBps,
     renewalRateBps: agent.renewalRateBps,
     renewalMonths: agent.renewalMonths,
+    settlementMethod: agent.settlementMethod,
+    settlementBasis: agent.settlementBasis,
     version: agent.version,
   };
   let originalReferralId: string | null = null,

@@ -156,46 +156,64 @@ export function DonutChart({
   data,
   total,
   title,
-  formatValue = money,
+  valueType = 'money',
   totalLabel = 'סך הכול',
 }: {
   data: { id: string; name: string; value: number }[];
   total: number;
   title: string;
-  formatValue?: (v: number) => string;
+  valueType?: 'money' | 'count';
   totalLabel?: string;
 }) {
   const colors = ['#77c6d4', '#efb4c6', '#efdc91', '#a5b7e4', '#b4d1b9', '#bdafd7'];
+  const fullTotal = valueType === 'count' ? total.toLocaleString('he-IL') : money(total);
+  const displayTotal =
+    valueType === 'count'
+      ? new Intl.NumberFormat('he-IL', { notation: 'compact', maximumFractionDigits: 1 }).format(
+          total,
+        )
+      : money(total, true);
   let offset = 0;
   return (
     <div className="type-chart">
-      <div className="donut">
-        <svg viewBox="0 0 140 140" role="img" aria-label={title}>
-          <circle cx="70" cy="70" r="52" fill="none" stroke="#f0f4f5" strokeWidth="18" />
-          {data.map((d, i) => {
-            const length = total ? (d.value / total) * 326.72 : 0;
-            const el = (
-              <circle
-                key={d.id}
-                cx="70"
-                cy="70"
-                r="52"
-                fill="none"
-                stroke={colors[i % colors.length]}
-                strokeWidth="18"
-                strokeDasharray={`${Math.max(0, length - 4)} ${326.72 - Math.max(0, length - 4)}`}
-                strokeDashoffset={-offset}
-                transform="rotate(-90 70 70)"
-              />
-            );
-            offset += length;
-            return el;
-          })}
-        </svg>
-        <div>
-          <strong>{formatValue(total)}</strong>
-          <small>{totalLabel}</small>
+      <div className="donut-figure">
+        <div className="donut" title={totalLabel + ': ' + fullTotal}>
+          <svg
+            viewBox="0 0 140 140"
+            role="img"
+            aria-label={title + ' · ' + totalLabel + ': ' + fullTotal}
+          >
+            <circle cx="70" cy="70" r="52" fill="none" stroke="#f0f4f5" strokeWidth="18" />
+            {data.map((d, i) => {
+              const length = total ? (d.value / total) * 326.72 : 0;
+              const el = (
+                <circle
+                  key={d.id}
+                  cx="70"
+                  cy="70"
+                  r="52"
+                  fill="none"
+                  stroke={colors[i % colors.length]}
+                  strokeWidth="18"
+                  strokeDasharray={`${Math.max(0, length - 4)} ${326.72 - Math.max(0, length - 4)}`}
+                  strokeDashoffset={-offset}
+                  transform="rotate(-90 70 70)"
+                />
+              );
+              offset += length;
+              return el;
+            })}
+          </svg>
+          <div className="donut-total" aria-hidden="true">
+            <strong dir="ltr">{displayTotal}</strong>
+            <small>{totalLabel}</small>
+          </div>
         </div>
+        {fullTotal !== displayTotal && (
+          <span className="donut-exact" dir="ltr" aria-hidden="true">
+            {fullTotal}
+          </span>
+        )}
       </div>
       <div className="type-legend">
         {data.map((d, i) => (
@@ -217,7 +235,6 @@ export function TypeChart({ data, total }: { data: Portfolio['byType']; total: n
       total={total}
       title="פילוח ערבויות לפי סוג"
       totalLabel="סך הקרן בניצול"
-      formatValue={(v) => money(v, true)}
     />
   );
 }

@@ -17,6 +17,7 @@ import { pricingRuleSchema } from '../shared/pricing';
 import { summarize } from './portfolio';
 import { facilitySearch } from './facility-search';
 import { facilityStatusSchema } from '../shared/facility-status';
+import { getVatBps } from './vat';
 export const facilities = new Hono<{ Bindings: Env; Variables: { user: User } }>();
 const updateSchema = facilitySchema.safeExtend({
   version: z.number().int().positive(),
@@ -28,7 +29,7 @@ const updateSchema = facilitySchema.safeExtend({
 facilities.post('/', async (c) => {
   const u = c.get('user');
   requirePermission(u, 'write');
-  const x = facilitySchema.parse(await c.req.json());
+  const x = { ...facilitySchema.parse(await c.req.json()), vatBps: await getVatBps(c.env.DB) };
   const startsOn = x.startsOn ?? today();
   const backdated = startsOn < today();
   if (backdated && x.startApprovalReason.trim().length < 3)
@@ -137,7 +138,7 @@ facilities.use('/*', async (c, next) => {
   await next();
 });
 facilities.post('/:id', async (c) => {
-  const x = updateSchema.parse(await c.req.json()),
+  const x = { ...updateSchema.parse(await c.req.json()), vatBps: await getVatBps(c.env.DB) },
     id = c.req.param('id');
   const before = await getFacility(c.env.DB, id);
   if (!before) throw new HTTPException(404, { message: 'מסגרת לא נמצאה' });

@@ -4,6 +4,7 @@ import { guaranteeTypes, statuses, type Guarantee, type Facility } from '../../s
 import { actualUtilization, committedUtilization } from '../../shared/facility-view';
 import { releaseEligibleOn } from '../../shared/release';
 import type { CommissionEntry } from '../../shared/agents';
+import type { AgentSettlement } from '../../shared/agent-settlements';
 import {
   creditClasses,
   isSelectableCreditClass,
@@ -215,6 +216,47 @@ export async function exportCommissions(rows: CommissionEntry[]) {
     'base',
     'commission',
     'vat',
+    'total',
+  ]);
+}
+
+export async function exportSettlements(entries: AgentSettlement[], endsOn: string) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('תחשיב התחשבנות', {
+    views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }],
+  });
+  sheet.columns = [
+    { header: 'סוכן', key: 'agentName', width: 25 },
+    { header: 'ערבות', key: 'number', width: 20 },
+    { header: 'חברה', key: 'companyName', width: 25 },
+    { header: 'הנפקה', key: 'issuedOn', width: 18 },
+    { header: 'בסיס הסכם', key: 'basisLabel', width: 26 },
+    { header: 'סכום בסיס בש״ח', key: 'base', width: 22 },
+    { header: 'שיעור עמלה', key: 'rate', width: 18 },
+    { header: 'עמלה מלאה בש״ח', key: 'full', width: 25 },
+    { header: 'עמלה עד סוף התקופה בש״ח', key: 'cumulative', width: 30 },
+    { header: 'עמלה מתקופות קודמות בש״ח', key: 'before', width: 31 },
+    { header: 'עמלה לתקופה לפני מע״מ בש״ח', key: 'total', width: 33 },
+  ];
+  for (const e of entries) {
+    sheet.addRow({
+      ...e,
+      issuedOn: e.input.issuedOn,
+      basisLabel: e.basis === 'principal' ? 'קרן הערבות בהנפקה' : 'גבייה בפועל',
+      base: e.input.baseAtEndMinor / 100,
+      rate: e.input.rateBps / 10000,
+      full: e.calculation.fullMinor / 100,
+      cumulative: e.calculation.toDateMinor / 100,
+      before: e.calculation.beforeMinor / 100,
+      total: e.calculation.periodMinor / 100,
+    });
+  }
+  sheet.getColumn('rate').numFmt = '0.00%';
+  await downloadWorkbook(workbook, sheet, 'agent-settlement-' + endsOn, [
+    'base',
+    'full',
+    'cumulative',
+    'before',
     'total',
   ]);
 }

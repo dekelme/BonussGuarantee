@@ -1,5 +1,8 @@
 import { WorkflowChecklist } from './WorkflowChecklist';
-import type { WorkflowChecklist as Checklist } from '../../shared/workflow-checklist';
+import type {
+  WorkflowCheck,
+  WorkflowChecklist as Checklist,
+} from '../../shared/workflow-checklist';
 import { ResourceReference } from '../components/ResourceReference';
 import { ReviewPanel } from './ReviewPanel';
 import type { ReviewState } from '../../shared/reviews';
@@ -29,20 +32,36 @@ import { Modal, Field, ErrorBox, Loading, Badge, Progress } from '../components/
 import { GuaranteeIndexation } from './Indexation';
 import { GuaranteeAgent } from './AgentCommissions';
 import { NewGuarantee } from './NewGuarantee';
+import { CustomerCredit } from './CustomerCredit';
+import { ManualFeeForm } from './ManualFeeForm';
 import { isReleaseAction, releaseEligibleOn } from '../../shared/release';
 import { today } from '../../shared/domain';
+const workflowActions: Record<string, ChangeInput['action']> = {
+  submission: 'submit',
+  approval: 'approve',
+  payment: 'payment',
+  committee: 'reviewCommittee',
+};
+const nextWorkflowItems: Partial<Record<Guarantee['status'], string[]>> = {
+  draft: ['facility', 'request', 'submission'],
+  approval: ['facility', 'request', 'reviews', 'committee', 'approval'],
+  payment: ['facility', 'reviews', 'payment'],
+  ready: ['facility', 'reviews', 'request', 'draft', 'fees', 'assignment', 'wording', 'evidence'],
+};
 export function GuaranteeDetail({
   id,
   bootstrap,
   revision,
   onClose,
   onChanged,
+  onReuse,
 }: {
   id: string;
   bootstrap: Bootstrap;
   revision: number;
   onClose: () => void;
   onChanged: () => void;
+  onReuse: (source: Guarantee) => void;
 }) {
   const { data, error, loading } = useApi<{
     guarantee: Guarantee;
@@ -80,12 +99,28 @@ export function GuaranteeDetail({
         (a) =>
           (!['approve', 'reject', 'sendBack'].includes(a) ||
             canReviewRecord(bootstrap.user, g.createdBy)) &&
+          (a !== 'approve' || !restrictions || can(role, 'sensitive')) &&
           (a !== 'reviewCommittee' || !!facility?.committeeRequired) &&
           a !== 'amend',
       )
     : [];
   const next = actions.find((a) => ['submit', 'approve', 'payment', 'issue'].includes(a));
   const additional = actions.filter((a) => a !== next);
+  function openAction(wanted: ChangeInput['action']) {
+    setAction(wanted);
+    setActionError('');
+  }
+  const canOpenCheck = (item: WorkflowCheck) =>
+    item.target !== 'action' ||
+    (actions.includes(workflowActions[item.id]) &&
+      (!['approval', 'payment'].includes(item.id) || !!data?.reviews.ready));
+  function openCheck(item: WorkflowCheck) {
+    if (!g || !canOpenCheck(item)) return;
+    if (item.target === 'facility')
+      updateView({ guarantee: undefined, facility: g.facilityId }, 'push');
+    else if (item.target === 'action') openAction(workflowActions[item.id]);
+    else setTab(item.target);
+  }
   async function saveAction(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!action || !g) return;
@@ -149,6 +184,13 @@ export function GuaranteeDetail({
             <div className="detail-progress">
               <Progress status={g.status} full />
             </div>
+            {g.number && can(role, 'write') && (
+              <div className="request-reuse">
+                <button type="button" className="button secondary" onClick={() => onReuse(g)}>
+                  בקשה חדשה על בסיס ערבות זו
+                </button>
+              </div>
+            )}
             <div className="tabs">
               {[
                 ['workflow', 'תהליך הטיפול'],
@@ -172,27 +214,14 @@ export function GuaranteeDetail({
               {tab === 'workflow' && (
                 <WorkflowChecklist
                   checklist={data!.workflow}
-                  onOpen={({ target, id: itemId }) => {
-                    if (target === 'facility')
-                      updateView({ guarantee: undefined, facility: g.facilityId }, 'push');
-                    else if (target === 'action') {
-                      const wanted = (
-                        {
-                          submission: 'submit',
-                          approval: 'approve',
-                          payment: 'payment',
-                          committee: 'reviewCommittee',
-                        } as const
-                      )[itemId as 'submission' | 'approval' | 'payment' | 'committee'];
-                      if (wanted && actions.includes(wanted)) {
-                        setAction(wanted);
-                        setActionError('');
-                      } else
-                        setActionError(
-                          'הפעולה זמינה רק בשלב המתאים ולמשתמש בעל ההרשאה המפורטת באחריות השלב. יש להשלים תחילה את השלבים הקודמים.',
-                        );
-                    } else setTab(target);
-                  }}
+                  priority={nextWorkflowItems[g.status] ?? []}
+                  canOpen={canOpenCheck}
+                  onOpen={openCheck}
+                  onIssue={
+                    next === 'issue' && data!.workflow.readyToIssue
+                      ? () => openAction('issue')
+                      : undefined
+                  }
                 />
               )}
 
@@ -298,9 +327,27 @@ export function GuaranteeDetail({
               {tab === 'pricing' && (
                 <>
                   {can(role, 'documents') && (
-                    <button className="button secondary" onClick={() => setTab('documents')}>
-                      לנספח העמלות ולמסמכים
-                    </button>
+                    <div className="inline-actions">
+                      <a
+                        className="button primary"
+                        href={`/api/guarantees/${encodeURIComponent(g.id)}/payment-notice`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        תדפיס עמלות ללקוח
+                      </a>
+                      <a
+                        className="button secondary"
+                        href={`/api/guarantees/${encodeURIComponent(g.id)}/payment-notice?view=internal`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        דוח בקרה פנימי
+                      </a>
+                      <button className="button secondary" onClick={() => setTab('documents')}>
+                        לנספח העמלות ולמסמכים
+                      </button>
+                    </div>
                   )}
                   <p className="form-note">
                     תמונת התמחור שנשמרה בעת יצירת הבקשה. שינויים בסכום או בתקופה מתועדים בנפרד ואינם
@@ -312,7 +359,10 @@ export function GuaranteeDetail({
                       ['ימי ערבות', `${g.pricing.days} · בסיס ${g.pricing.basis}`],
                       ['שיעור שנתי', `${g.pricing.annualRateBps / 100}%`],
                       ['עמלה מחושבת', money(g.pricing.calculatedMinor)],
-                      ['עמלה לאחר מינימום', money(g.pricing.feeMinor)],
+                      [
+                        g.pricing.manualFee ? 'עמלה ידנית שאושרה' : 'עמלה לאחר מינימום',
+                        money(g.pricing.feeMinor),
+                      ],
                       ['עמלת מסמכים', money(g.pricing.documentFeeMinor)],
                       ['מע״מ', money(g.pricing.vatMinor)],
                       ['סך לתשלום', money(g.pricing.totalMinor)],
@@ -323,6 +373,20 @@ export function GuaranteeDetail({
                       </div>
                     ))}
                   </div>
+                  {g.pricing.manualFee && (
+                    <p className="form-note">נימוק התמחור החריג: {g.pricing.manualFee.reason}</p>
+                  )}
+                  {can(role, 'sensitive') &&
+                    g.facilityKind !== 'standalone' &&
+                    ['draft', 'approval'].includes(g.status) && (
+                      <ManualFeeForm guarantee={g} onChanged={onChanged} />
+                    )}
+                  <CustomerCredit
+                    guarantee={g}
+                    role={role}
+                    revision={revision}
+                    onChanged={onChanged}
+                  />
                 </>
               )}
               {tab === 'documents' && (
@@ -357,6 +421,15 @@ export function GuaranteeDetail({
               {action && (
                 <form ref={actionForm} onSubmit={saveAction} className="action-form">
                   <h3>{actionLabels[action]}</h3>
+                  {action === 'payment' && tab !== 'pricing' && (
+                    <button
+                      type="button"
+                      className="button secondary"
+                      onClick={() => setTab('pricing')}
+                    >
+                      הצגת סכום לתשלום ויתרת זכות
+                    </button>
+                  )}
                   {restrictions && <p className="form-note">מגבלות ועדה לבדיקה: {restrictions}</p>}
                   {action === 'issue' && (
                     <p className="form-note">
@@ -411,10 +484,7 @@ export function GuaranteeDetail({
                     (['approve', 'payment', 'issue'].includes(next) && !data!.reviews.ready) ||
                     (next === 'issue' && !data!.workflow.readyToIssue)
                   }
-                  onClick={() => {
-                    setAction(next);
-                    setActionError('');
-                  }}
+                  onClick={() => openAction(next)}
                 >
                   {actionLabels[next]}
                   <ArrowLeft size={16} />

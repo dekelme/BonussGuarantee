@@ -97,18 +97,24 @@ try {
   await page.mouse.click(10, 10);
   assert.equal(await page.locator('dialog[open]').count(), 1);
   check('Required claim days starts blank and backdrop preserves modal');
-  await label('קישור או נתיב למסמך החתום').fill(String.raw`\\qa-server\signed-application.pdf`);
-  await label('שם החותם מטעם הלקוח *').fill('לקוח בדיקה');
-  await label('תאריך חתימת הלקוח *').fill(today);
-  await page.getByRole('checkbox', { name: /בדקתי שהעותק נחתם/ }).check();
   await label('הלקוח / בעל המסגרת *').selectOption('c1');
   await label('החברה הנערבת *').selectOption('c2');
   await label('ענף משק עיקרי *').selectOption({ label: 'בינוי ונדל״ן' });
   await label('המוטב *').selectOption('b1');
+  await page
+    .locator('summary')
+    .filter({ hasText: /^מוטבים נוספים/ })
+    .click();
   await label('מוטב נוסף 1 (רשות)').selectOption('b2');
   await label('מוטב נוסף 2 (רשות)').selectOption('b3');
+  await label('סכום הקרן בש״ח *').fill('999999999');
+  await page.getByText(/הסכום חורג מהיתרה הפנויה/).waitFor();
   await label('סכום הקרן בש״ח *').fill('123456.78');
   assert.equal(await label('סכום הקרן בש״ח *').inputValue(), '123,456.78');
+  await page
+    .locator('summary')
+    .filter({ hasText: /^הצמדה ותמחור חריג/ })
+    .click();
   await label('סוג המדד').selectOption('120010');
   await Promise.all([savedDraft(), label('שנת מדד הבסיס').selectOption('2026')]);
   await page.reload();
@@ -118,11 +124,11 @@ try {
   assert.equal(await label('סכום הקרן בש״ח *').inputValue(), '123,456.78');
   assert.equal(await label('מוטב נוסף 2 (רשות)').inputValue(), 'b3');
   assert.equal(await label('שנת מדד הבסיס').inputValue(), '2026');
-  assert.equal(await label('שם החותם מטעם הלקוח *').inputValue(), 'לקוח בדיקה');
-  check('Draft restores parties, receipt, amount and partially chosen index after refresh');
+  check('Draft restores parties, amount and partially chosen index after refresh');
   await label('חודש וערך בסיס').selectOption('qa-base');
   await label('סיום תוקף *').fill('2027-07-01');
   await label('ימי חילוט *').fill('14');
+  await page.locator('summary').filter({ hasText: 'פרטים משלימים' }).click();
   await label('מספר הזמנה / חוזה').fill('QA-' + Date.now());
   if (fronterId)
     await page.locator('select').filter({ hasText: 'ללא פרונטר' }).selectOption(fronterId);
@@ -139,6 +145,10 @@ try {
   check('Inline beneficiary creation preserves parent values');
   await label('המוטב *').selectOption('b1');
   await button('המשך לבדיקה').click();
+  await label('קישור או נתיב למסמך החתום').fill(String.raw`\\qa-server\signed-application.pdf`);
+  await label('שם החותם מטעם הלקוח *').fill('לקוח בדיקה');
+  await label('תאריך חתימת הלקוח *').fill(today);
+  await page.getByRole('checkbox', { name: /בדקתי שהעותק נחתם/ }).check();
   const createdResponse = page.waitForResponse(
     (r) => r.url().endsWith('/api/guarantees') && r.request().method() === 'POST',
   );
@@ -291,12 +301,38 @@ try {
     await clickPost('תיעוד אימות מסמך חתום', '/issuance-evidence');
   } else {
     await button('תהליך הטיפול').click();
+    await page
+      .locator('summary')
+      .filter({ hasText: /^שלבים שהושלמו ופעולות רשות/ })
+      .click();
     await page.getByText('אופציונלי בערבות ללא פרונטר', { exact: true }).waitFor();
     assert(await button('רישום הנפקה').isEnabled());
   }
   await transition('רישום הנפקה');
   assert.equal((await api('/guarantees/' + id)).data.guarantee.status, 'active');
   check(fronterId ? 'Issued with verified fronter evidence' : 'Issued without fronter evidence');
+  const savedCopyDraft = (await api('/request-form-draft')).data.draft;
+  await button('בקשה חדשה על בסיס ערבות זו').click();
+  if (savedCopyDraft) {
+    await page.getByText(/שוחזרה טיוטת הבקשה האחרונה שלך/).waitFor();
+    assert.equal((await api('/request-form-draft')).data.draft.id, savedCopyDraft.id);
+    await clickPost('מחיקת הטיוטה וטעינת פרטי הערבות', '/request-form-draft/discard');
+    check('Reuse preserves the existing draft until the user explicitly discards it');
+  }
+  await page.getByText(/פרטי הבסיס מולאו/).waitFor();
+  assert.equal(await label('הלקוח / בעל המסגרת *').inputValue(), 'c1');
+  assert.equal(await label('החברה הנערבת *').inputValue(), 'c2');
+  assert.equal(await label('המוטב *').inputValue(), 'b1');
+  assert.equal(await label('סכום הקרן בש״ח *').inputValue(), '');
+  await label('המסגרת שממנה מנוצל הקפסיטי').selectOption({ label: 'ללא מסגרת' });
+  await label('סכום הקרן בש״ח *').fill('1000');
+  await label('סיום תוקף *').fill('2027-07-01');
+  await label('ימי חילוט *').fill('0');
+  await button('המשך לבדיקה').click();
+  assert.equal(await label('קישור או נתיב למסמך החתום').inputValue(), '');
+  check('Reuse fills parties only and an explicit standalone request reaches final review');
+  await button('סגירה').click();
+  await page.getByRole('button', { name: 'בקשה חדשה על בסיס ערבות זו', exact: true }).waitFor();
   await button('סגירה').click();
   await button('יציאה').click();
   await login('viewer');
@@ -308,6 +344,7 @@ try {
     '/tracking-export',
     '/facilities?export=true',
     '/commissions?export=true',
+    '/agent-settlements?method=quarterAccrued&month=2026-10&export=true',
     '/reports/credit-conversion?export=true',
   ])
     assert.equal((await api(endpoint)).status, 403, endpoint);

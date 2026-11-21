@@ -12,6 +12,7 @@ import {
 import { api, useApi } from '../lib/api';
 import { Field, ErrorBox, Loading } from '../components/ui';
 import { MoneyInput } from '../components/MoneyInput';
+import { NumberInput } from '../components/NumberInput';
 import { minorFromInput } from '../../shared/money';
 
 export function DocumentWorkflowPanel({
@@ -105,7 +106,12 @@ export function DocumentWorkflowPanel({
           collateralAddress: workflow.data.collateralAddress,
           collateralValueMinor: workflow.data.collateralValueMinor,
           realizationBps: workflow.data.realizationBps,
-          fronterCostBps: workflow.data.fronterCostBps,
+          fronterCostBps:
+            can(user.role, 'sensitive') && g.fronterId
+              ? String(form.get('fronterCost') ?? '').trim()
+                ? Math.round(Number(form.get('fronterCost')) * 100)
+                : null
+              : workflow.data.fronterCostBps,
           insuranceFlag: workflow.data.insuranceFlag,
           ...(legalLocked
             ? {
@@ -524,6 +530,21 @@ export function DocumentWorkflowPanel({
                 </p>
               )}
             </fieldset>
+            {g.fronterId && (
+              <Field
+                label="עמלת פרונטר שנתית לערבות זו (%)"
+                hint="השארת השדה ריק משתמשת בתעריף ברירת המחדל של הפרונטר."
+              >
+                <NumberInput
+                  name="fronterCost"
+                  min={0}
+                  max={100}
+                  step={0.01}
+                  readOnly={!can(user.role, 'sensitive')}
+                  defaultValue={p.fronterCostBps === null ? '' : p.fronterCostBps / 100}
+                />
+              </Field>
+            )}
             {editable && (
               <>
                 <Field label="נימוק לעדכון">

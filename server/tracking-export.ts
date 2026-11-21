@@ -15,7 +15,7 @@ trackingExport.get('/tracking-export', async (c) => {
     `
     WITH in_force AS (SELECT r.* FROM requests r JOIN guarantees g ON g.requestId=r.id WHERE r.releasedAt IS NULL AND r.startsOn<=? AND r.endsOn>=? AND r.status IN ('active','expired','claimed'))
     SELECT q.*,
-    owner.registration ownerRegistration,fr.name fronterName,p.dataJson,u.name approverName,
+    owner.registration ownerRegistration,fr.name fronterName,fr.annualRateBps fronterRateBps,p.dataJson,u.name approverName,
     f.limitMinor frameLimit,f.limitMinor-f.activeMinor-f.reservedMinor frameAvailable,
     COALESCE((SELECT SUM(principalMinor) FROM in_force r2 JOIN facilities f2 ON f2.id=r2.facilityId WHERE COALESCE(r2.ownerId,f2.companyId)=COALESCE(q.ownerId,f.companyId)),0) companyInForce,
     COALESCE((SELECT SUM(principalMinor) FROM in_force),0) portfolioInForce,
@@ -31,6 +31,7 @@ trackingExport.get('/tracking-export', async (c) => {
       Parameters<typeof mapGuarantee>[0] & {
         ownerRegistration: string;
         fronterName: string | null;
+        fronterRateBps: number | null;
         dataJson: string | null;
         approverName: string | null;
         frameLimit: number;
@@ -75,7 +76,7 @@ trackingExport.get('/tracking-export', async (c) => {
       p.underwriterName || row.approverName,
       g.notes,
       g.pricing.annualRateBps / 10000,
-      g.fronterId ? (p.fronterCostBps === null ? null : p.fronterCostBps / 10000) : 0,
+      g.fronterId ? (p.fronterCostBps ?? row.fronterRateBps ?? 0) / 10000 : 0,
       row.brokerMinor === null ? null : row.brokerMinor / 100,
       p.realizationBps === null ? null : p.realizationBps / 10000,
       p.collateralValueMinor === null ? null : p.collateralValueMinor / 100,

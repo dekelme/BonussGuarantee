@@ -18,18 +18,30 @@ export interface IndicesData {
   values: IndexValue[];
   runs: { id: string; seriesCode: string; status: string; error: string; createdAt: string }[];
 }
+export function roadAndHousingComponents(indices?: IndicesData) {
+  const road = indices?.values.find((v) => v.seriesCode === '240010'),
+    housing = indices?.values.find((v) => v.seriesCode === '200010');
+  return road && housing
+    ? [
+        { weightBps: 8000, baseValueId: road.id },
+        { weightBps: 2000, baseValueId: housing.id },
+      ]
+    : null;
+}
 export function IndexBasePicker({
   value,
   indices,
   onChange,
   selection,
   onSelectionChange,
+  allowUnlinked = true,
 }: {
   selection?: { series: string; year: string };
   onSelectionChange?: (value: { series: string; year: string }) => void;
   value: string | null;
   indices?: IndicesData;
   onChange: (value: string | null) => void;
+  allowUnlinked?: boolean;
 }) {
   const initial = indices?.values.find((item) => item.id === value);
   const [local, setLocal] = useState({
@@ -56,12 +68,13 @@ export function IndexBasePicker({
         סוג המדד{' '}
         <select
           value={series}
+          required={!allowUnlinked}
           onChange={(e) => {
             select({ series: e.target.value, year: '' });
             onChange(null);
           }}
         >
-          <option value="">ללא הצמדה</option>
+          <option value="">{allowUnlinked ? 'ללא הצמדה' : 'בחירת מדד'}</option>
           {indices?.series.map((item) => (
             <option key={item.code} value={item.code}>
               {item.name}
@@ -183,26 +196,28 @@ export function Indices({ user }: { user: User }) {
             שינוי בסיס סדרה עוצר את השערוך עד לבירור מקדם הקישור.
           </p>
           <h2 className="form-section-title">יומן סנכרון</h2>
-          <table>
-            <thead>
-              <tr>
-                <th>מועד</th>
-                <th>סדרה</th>
-                <th>תוצאה</th>
-                <th>פרטים</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data?.runs.map((r) => (
-                <tr key={r.id}>
-                  <td>{datetime(r.createdAt)}</td>
-                  <td>{r.seriesCode}</td>
-                  <td>{r.status === 'success' ? 'הצלחה' : 'כשל'}</td>
-                  <td>{r.error || 'ערכים אומתו ונשמרו'}</td>
+          <div className="table-scroll" role="region" aria-label="יומן סנכרון מדדים" tabIndex={0}>
+            <table>
+              <thead>
+                <tr>
+                  <th>מועד</th>
+                  <th>סדרה</th>
+                  <th>תוצאה</th>
+                  <th>פרטים</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {data?.runs.map((r) => (
+                  <tr key={r.id}>
+                    <td>{datetime(r.createdAt)}</td>
+                    <td>{r.seriesCode}</td>
+                    <td>{r.status === 'success' ? 'הצלחה' : 'כשל'}</td>
+                    <td>{r.error || 'ערכים אומתו ונשמרו'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
     </>
@@ -252,16 +267,12 @@ export function GuaranteeIndexation({
     }
   }
   function template() {
-    const road = indices?.values.find((v) => v.seriesCode === '240010'),
-      housing = indices?.values.find((v) => v.seriesCode === '200010');
-    if (!road || !housing) {
+    const preset = roadAndHousingComponents(indices);
+    if (!preset) {
       setError('יש לסנכרן תחילה את מדדי הסלילה והבנייה במסך מדדי מחירים.');
       return;
     }
-    setComponents([
-      { weightBps: 8000, baseValueId: road.id },
-      { weightBps: 2000, baseValueId: housing.id },
-    ]);
+    setComponents(preset);
   }
   return (
     <>

@@ -2,12 +2,18 @@ import { NumberInput } from '../components/NumberInput';
 import { ResourceReference } from '../components/ResourceReference';
 import { updateView, useQueryState } from '../lib/query-state';
 import { useState, type FormEvent } from 'react';
-import type { Agent, CommissionEntry, Referral } from '../../shared/agents';
+import {
+  settlementMethods,
+  type Agent,
+  type CommissionEntry,
+  type Referral,
+} from '../../shared/agents';
 import { can, today, type User } from '../../shared/domain';
 import { api, useApi } from '../lib/api';
 import { money, date } from '../lib/format';
 import { Field, Modal, ModalForm, Loading, ErrorBox, Empty } from '../components/ui';
 import { CommissionTable } from '../features/AgentCommissions';
+import { AgentSettlementReport } from '../features/AgentSettlementReport';
 
 export function Agents({
   user,
@@ -22,8 +28,16 @@ export function Agents({
     [page, setPage] = useQueryState('agents.page', 1),
     [search, setSearch] = useQueryState('agents.search', ''),
     [editing, setEditing] = useState<Agent | 'new'>(),
-    [tab, setTab] = useQueryState('agents.tab', 'agents', ['agents', 'referrals', 'commissions']),
+    [requestedTab, setTab] = useQueryState('agents.tab', 'agents', [
+      'agents',
+      'referrals',
+      'commissions',
+      'movements',
+      'settlements',
+    ]),
     [agentId, setAgentId] = useQueryState('agents.id', '');
+  // Bookmarks created before the reports were split use "commissions" for movements.
+  const tab = requestedTab === 'commissions' ? 'movements' : requestedTab;
   const { data, error, loading } = useApi<{ items: Agent[]; total: number }>(
     `/agents?page=${page}&search=${encodeURIComponent(search)}`,
     revision + externalRevision,
@@ -33,7 +47,7 @@ export function Agents({
       <div className="page-heading">
         <div>
           <h1>סוכנים ושיתופי פעולה</h1>
-          <p>הסכמים, שיוך עסקאות והתחשבנות על גבייה בפועל.</p>
+          <p>מגדירים הסכם, משייכים ערבויות ומחשבים עמלה לתקופה.</p>
         </div>
         {['admin', 'manager'].includes(user.role) && (
           <button className="button primary" onClick={() => setEditing('new')}>
@@ -55,16 +69,16 @@ export function Agents({
           סוכנים והסכמים
         </button>
         <button
-          className={tab === 'commissions' ? 'active' : ''}
-          onClick={() => {
-            setAgentId('');
-            setTab('commissions');
-          }}
+          className={tab === 'settlements' ? 'active' : ''}
+          onClick={() => setTab('settlements')}
         >
-          התחשבנות רבעונית
+          חישוב התחשבנות
+        </button>
+        <button className={tab === 'movements' ? 'active' : ''} onClick={() => setTab('movements')}>
+          תנועות ותשלומים
         </button>
       </div>
-      {tab !== 'agents' && agentId && (
+      {['referrals', 'movements'].includes(tab) && agentId && (
         <div className="filter-toolbar">
           <span>סוכן: {data?.items.find((a) => a.id === agentId)?.name ?? 'הסוכן שנבחר'}</span>
           <button
@@ -199,6 +213,14 @@ export function Agents({
             </>
           )}
         </section>
+      ) : tab === 'settlements' ? (
+        <AgentSettlementReport
+          agentId={agentId}
+          onAgent={setAgentId}
+          user={user}
+          revision={revision + externalRevision}
+          onSelect={onSelect}
+        />
       ) : (
         <CommissionReport
           key={agentId}
@@ -319,6 +341,24 @@ function AgentForm({
               defaultValue={a?.renewalMonths ?? 24}
             />
           </Field>
+          <Field label="שיטת התחשבנות">
+            <select name="settlementMethod" defaultValue={a?.settlementMethod ?? 'quarterAccrued'}>
+              {a?.settlementMethod === 'legacy' && (
+                <option value="legacy">הסכם קיים · רבעונית מצטברת לפי גבייה</option>
+              )}
+              {Object.entries(settlementMethods).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="בסיס לחישוב העמלה">
+            <select name="settlementBasis" defaultValue={a?.settlementBasis ?? 'collected'}>
+              <option value="collected">עמלת הערבות שנגבתה בפועל, לפני מע״מ</option>
+              <option value="principal">קרן הערבות בעת ההנפקה</option>
+            </select>
+          </Field>
           <Field label="הערות להסכם">
             <textarea name="notes" defaultValue={a?.notes} />
           </Field>
@@ -353,14 +393,13 @@ function CommissionReport({
     [unpaid, setUnpaid] = useQueryState('commissions.unpaid', false),
     [page, setPage] = useQueryState('commissions.page', 1),
     [revision, setRevision] = useState(0);
-  const quarter = /^\d{4}-Q[1-4]$/.test(quarterInput) ? quarterInput : '';
+  const quarter = quarterInput.replace(/^(Q[1-4])-(\d{4})$/, '$2-$1');
+  const validQuarter = !quarter || /^\d{4}-Q[1-4]$/.test(quarter);
+  const query = '/commissions?' + new URLSearchParams({ agentId, quarter, unpaid: String(unpaid) });
   const { data, error, loading } = useApi<{
     items: CommissionEntry[];
     summary: { total: number; commissionMinor: number; totalMinor: number; unpaidMinor: number };
-  }>(
-    `/commissions?agentId=${agentId}&quarter=${quarter}&unpaid=${unpaid}&page=${page}`,
-    revision + externalRevision,
-  );
+  }>(validQuarter ? query + '&page=' + page : null, revision + externalRevision);
   return (
     <section className="panel">
       <div className="filter-toolbar">
@@ -372,12 +411,10 @@ function CommissionReport({
             onChange={(e) => {
               const value = e.target.value.toUpperCase();
               setQuarterInput(value);
-              if (!value || /^\d{4}-Q[1-4]$/.test(value)) {
-                setPage(1);
-              }
+              setPage(1);
             }}
           />
-          {quarterInput !== quarter && <small>יש להשלים שנה ורבעון בפורמט 2026-Q4.</small>}
+          {!validQuarter && <small>יש להשלים שנה ורבעון, למשל 2026-Q4.</small>}
         </Field>
         <label className="check-option">
           <input
@@ -392,15 +429,14 @@ function CommissionReport({
         </label>
         {can(user.role, 'export') && (
           <button
+            type="button"
             className="button secondary"
-            disabled={exporting || quarterInput !== quarter}
+            disabled={exporting || loading || !!error || !validQuarter || !data}
             onClick={async () => {
               setExporting(true);
               setExportError('');
               try {
-                const report = await api<{ items: CommissionEntry[] }>(
-                  `/commissions?agentId=${agentId}&quarter=${quarter}&unpaid=${unpaid}&export=true`,
-                );
+                const report = await api<{ items: CommissionEntry[] }>(query + '&export=true');
                 const { exportCommissions } = await import('../lib/export');
                 await exportCommissions(report.items);
               } catch (e) {
@@ -410,7 +446,7 @@ function CommissionReport({
               }
             }}
           >
-            {exporting ? 'מכין קובץ…' : 'ייצוא התחשבנות Excel'}
+            {exporting ? 'מכין קובץ…' : 'ייצוא תנועות Excel'}
           </button>
         )}
       </div>
@@ -418,6 +454,7 @@ function CommissionReport({
       {loading ? (
         <Loading />
       ) : (
+        validQuarter &&
         data && (
           <>
             <dl className="portfolio-ledger">

@@ -6,6 +6,7 @@ import { MoneyInput } from '../components/MoneyInput';
 import { CompanySelection } from '../components/CompanySelection';
 import { api } from '../lib/api';
 import { Modal, Field, ErrorBox } from '../components/ui';
+import { initialVatBps, vatStatusText } from '../../shared/vat';
 export type EntityKind = 'companies' | 'beneficiaries' | 'facilities';
 export function EntityForm({
   kind,
@@ -66,7 +67,6 @@ export function EntityForm({
         minFeeMinor: Math.round(num('minFee') * 100),
         documentFeeMinor: Math.round(num('docFee') * 100),
         minDocumentFeeMinor: Math.round(num('minDocFee') * 100),
-        vatBps: Math.round(num('vat') * 100),
         allowedTypes: f.getAll('types'),
         committeeRequired: f.has('committeeRequired') ? 1 : 0,
       };
@@ -222,16 +222,8 @@ export function EntityForm({
                   <Field label="עמלת מסמכים בש״ח">
                     <MoneyInput name="docFee" required min="0" defaultValue={150} />
                   </Field>
-                  <Field label="מע״מ (%)" hint="פרמטר תמחור ארגוני; יש לאשר לפני שימוש">
-                    <NumberInput
-                      name="vat"
-                      required
-
-                      min="0"
-                      max="100"
-                      step="0.01"
-                      defaultValue={18}
-                    />
+                  <Field label="מע״מ (%)" hint={vatStatusText(bootstrap.vatSync)}>
+                    <input readOnly value={(bootstrap.vatBps ?? initialVatBps) / 100} />
                   </Field>
                   <div className="full-width">
                     <Field label="חברות מורשות *">

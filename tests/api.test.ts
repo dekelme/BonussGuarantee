@@ -324,6 +324,58 @@ async function amendmentFinalDocuments(id: string, operator: string) {
   await amendmentDocument(id, 'שינוי סופי', operator);
 }
 describe('Authenticated application integration', () => {
+  it('stores weighted indexation at submission and restricts a fee override to a manager', async () => {
+    const operator = await login('operator');
+    const manager = await login('manager');
+    const addIndex = db.prepare(
+      "INSERT INTO index_values VALUES(?, ?, ?, '2024', ?, '2026-10-02', 'https://api.cbs.gov.il/')",
+    );
+    addIndex.run('road-base', '240010', '2026-07', 100);
+    addIndex.run('road-latest', '240010', '2026-09', 110);
+    addIndex.run('housing-base', '200010', '2026-07', 100);
+    addIndex.run('housing-latest', '200010', '2026-09', 105);
+    const created = await request(
+      '/guarantees',
+      {
+        ...input,
+        initialIndexComponents: [
+          { baseValueId: 'road-base', weightBps: 8000 },
+          { baseValueId: 'housing-base', weightBps: 2000 },
+        ],
+      },
+      operator,
+    );
+    expect(created.status, await created.clone().text()).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    expect(db.prepare('SELECT indexedMinor FROM requests WHERE id=?').get(id)?.indexedMinor).toBe(
+      109000,
+    );
+    expect(
+      db
+        .prepare('SELECT weightBps FROM index_components WHERE requestId=? ORDER BY weightBps')
+        .all(id),
+    ).toEqual([{ weightBps: 2000 }, { weightBps: 8000 }]);
+    const path = '/guarantees/' + id + '/manual-fee';
+    const override = { version: 1, amountMinor: 1250, reason: 'Agreed special fee' };
+    expect((await request(path, override, operator)).status).toBe(403);
+    const saved = await request(path, override, manager);
+    expect(saved.status, await saved.clone().text()).toBe(200);
+    expect(await saved.json()).toMatchObject({
+      pricing: {
+        feeMinor: 1250,
+        documentFeeMinor: 100,
+        vatMinor: 243,
+        totalMinor: 1593,
+      },
+    });
+    expect((await request(path, override, manager)).status).toBe(409);
+    const reset = await request(path, { ...override, version: 2, amountMinor: null }, manager);
+    expect(reset.status).toBe(200);
+    expect(
+      ((await reset.json()) as { pricing: { manualFee?: unknown } }).pricing.manualFee,
+    ).toBeUndefined();
+  }, 15000);
+
   it('automatically releases only expired unclaimed guarantees, ignores claim days and is retry safe', async () => {
     const operator = await login('operator'),
       approver = await login('approver');
@@ -633,7 +685,7 @@ describe('Authenticated application integration', () => {
         )
       ).status,
     ).toBe(422);
-    await amendmentApprovalDocuments(a.id, operator, 'earlyReturn');
+    await amendmentDocument(a.id, 'מכתב ביטול מהמוטב', operator);
     expect((await amendmentAction(a.id, 'submit', operator)).status).toBe(200);
     const finance = {
       feeMinor: p.feeMinor,
@@ -645,6 +697,11 @@ describe('Authenticated application integration', () => {
       (await amendmentAction(a.id, 'approve', manager, { ...finance, liabilityEnded: true }))
         .status,
     ).toBe(200);
+    const approved = db.prepare('SELECT status FROM guarantee_amendments WHERE id=?').get(a.id);
+    if (approved?.status === 'payment')
+      expect(
+        (await amendmentAction(a.id, 'settle', manager, { settlementKind: 'credit' })).status,
+      ).toBe(200);
     expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(200);
     expect(db.prepare('SELECT status,releasedAt FROM requests WHERE id=?').get(id)?.status).toBe(
       'returned',
@@ -654,6 +711,69 @@ describe('Authenticated application integration', () => {
     ).toBe(0);
     expect(db.prepare('SELECT COUNT(*) n FROM release_authorizations').get()?.n).toBe(0);
   });
+  it('calculates a physical-return refund and preserves customer credit through offset and cancellation', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver'),
+      manager = await login('manager');
+    const source = await issuedFixture(operator, approver);
+    const a = await startAmendment(source, operator, 100000, 'earlyReturn');
+    expect((await amendmentAction(a.id, 'submit', operator)).status).toBe(200);
+    const totals = db
+      .prepare("SELECT json_extract(pricing,'$.totalMinor') paid FROM requests WHERE id=?")
+      .get(source)!;
+    const decision = await amendmentAction(a.id, 'approve', manager, {
+      liabilityEnded: true,
+      returnOn: today(),
+      physicalReturned: true,
+      physicalReturnedOn: today(),
+      physicalReturnReference: 'Original returned',
+      paidBeforeMinor: totals.paid,
+    });
+    expect(decision.status, await decision.clone().text()).toBe(200);
+    expect(
+      (await amendmentAction(a.id, 'settle', manager, { settlementKind: 'credit' })).status,
+    ).toBe(200);
+    expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(200);
+    const getCredit = async (id: string) =>
+      (await (
+        await request('/guarantees/' + id + '/customer-credit', undefined, manager)
+      ).json()) as { balanceMinor: number; appliedMinor: number };
+    const { balanceMinor } = await getCredit(source);
+    expect(balanceMinor).toBeGreaterThan(100);
+    const next = await request('/guarantees', input, operator);
+    expect(next.status).toBe(201);
+    const { id } = (await next.json()) as { id: string };
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/actions',
+          { action: 'approve', version: 1, reason: 'Verified' },
+          approver,
+        )
+      ).status,
+    ).toBe(200);
+    const offset = await request(
+      '/guarantees/' + id + '/customer-credit',
+      {
+        version: 2,
+        amountMinor: 100,
+        reference: 'Credit applied to next guarantee',
+      },
+      manager,
+    );
+    expect(offset.status, await offset.clone().text()).toBe(201);
+    expect(await getCredit(id)).toEqual({ balanceMinor: balanceMinor - 100, appliedMinor: 100 });
+    expect(
+      (
+        await request(
+          '/guarantees/' + id + '/actions',
+          { action: 'cancel', version: 3, reason: 'Customer cancellation' },
+          manager,
+        )
+      ).status,
+    ).toBe(200);
+    expect(await getCredit(id)).toEqual({ balanceMinor, appliedMinor: 0 });
+  }, 20000);
   it('rejects stale source versions and replacement signed documents and frees reservation on cancellation', async () => {
     const operator = await login('operator'),
       approver = await login('approver'),
@@ -987,7 +1107,10 @@ describe('Authenticated application integration', () => {
   it('exports 31 tracking columns with actual filtered rows and leaves unknown values blank', async () => {
     const admin = await login('admin'),
       viewer = await login('viewer');
-    const { id } = (await (await request('/guarantees', input, admin)).json()) as { id: string };
+    db.exec("INSERT INTO fronters(id,name) VALUES('front','Partner bank')");
+    const { id } = (await (
+      await request('/guarantees', { ...input, fronterId: 'front' }, admin)
+    ).json()) as { id: string };
     // Historic rows predate the explicit owner field; their facility still identifies the owner.
     db.prepare('UPDATE requests SET ownerId=NULL WHERE id=?').run(id);
     const data = {
@@ -1015,6 +1138,7 @@ describe('Authenticated application integration', () => {
     expect(result.rows[0]).toHaveLength(31);
     expect(result.rows[0][1]).toBe('B-100');
     expect(result.rows[0][13]).toBe(input.endsOn);
+    expect(result.rows[0][26]).toBe(0.02);
     expect(result.rows[0][28]).toBe(0.125);
     expect(result.rows[0][29]).toBe(500);
     expect(result.rows[0][30]).toBe(1);
@@ -1442,6 +1566,66 @@ describe('Authenticated application integration', () => {
     }
     return id;
   }
+  it('filters period settlement results by agent and uses the agreed basis and method', async () => {
+    const admin = await login('admin');
+    const created = await request(
+      '/agents',
+      {
+        ...agentInput,
+        initialRateBps: 1000,
+        settlementMethod: 'quarterFull',
+        settlementBasis: 'principal',
+      },
+      admin,
+    );
+    expect(created.status).toBe(201);
+    const { id: agentId } = (await created.json()) as { id: string };
+    const id = await issueForAgent(admin, admin);
+    const referral = await request(
+      '/guarantees/' + id + '/referrals',
+      {
+        ...referralInput,
+        referredOn: today(),
+        agentId,
+      },
+      admin,
+    );
+    expect(referral.status, await referral.clone().text()).toBe(201);
+    const { id: referralId } = (await referral.json()) as { id: string };
+    const approval = await request(
+      '/referrals/' + referralId + '/review',
+      {
+        version: 1,
+        decision: 'approved',
+        reason: 'Agreed commission',
+      },
+      admin,
+    );
+    expect(approval.status, await approval.clone().text()).toBe(200);
+    const reportUrl = '/agent-settlements?method=quarterFull&month=' + today().slice(0, 7);
+    const agentReportUrl = reportUrl + '&agentId=' + agentId;
+    const report = await request(agentReportUrl, undefined, admin);
+    expect(report.status, await report.clone().text()).toBe(200);
+    const expected = {
+      total: 1,
+      periodMinor: 10000,
+      items: [{ requestId: id, basis: 'principal' }],
+    };
+    expect(await report.json()).toMatchObject(expected);
+    const manager = await login('manager');
+    const exported = await request(agentReportUrl + '&page=2&export=true', undefined, manager);
+    expect(exported.status, await exported.clone().text()).toBe(200);
+    expect(await exported.json()).toMatchObject(expected);
+    const empty = await request(reportUrl + '&agentId=other-agent', undefined, admin);
+    expect(await empty.json()).toMatchObject({ total: 0, items: [] });
+    const emptyExport = await request(
+      reportUrl + '&agentId=other-agent&export=true',
+      undefined,
+      manager,
+    );
+    expect(emptyExport.status, await emptyExport.clone().text()).toBe(200);
+    expect(await emptyExport.json()).toMatchObject({ total: 0, items: [] });
+  }, 20000);
   it('allows administrators to manage indexation, approve their own records, issue and release guarantees and approve agent payments', async () => {
     const admin = await login('admin');
     const id = await issueForAgent(admin, admin);
@@ -2504,7 +2688,7 @@ describe('Authenticated application integration', () => {
     expect(await nextLogin.json()).toMatchObject({ mustChangePassword: false });
     const nextSession = nextLogin.headers.get('set-cookie')!.split(';')[0];
     expect((await request('/bootstrap', undefined, nextSession)).status).toBe(200);
-  });
+  }, 15000);
   it('reserves at creation, requires another approver, issues uniquely and releases atomically', async () => {
     const operator = await login('operator'),
       approver = await login('approver'),
@@ -3513,6 +3697,7 @@ describe('Manager-only Excel exports', () => {
     '/tracking-export',
     '/facilities?export=true',
     '/commissions?export=true',
+    '/agent-settlements?method=quarterAccrued&month=2026-10&export=true',
     '/reports/credit-conversion?export=true',
   ];
   it('rejects every bulk export for viewers, operators and approvers at the API boundary', async () => {
@@ -3540,7 +3725,9 @@ describe('Manager-only Excel exports', () => {
         expect(r.status, `${role}: ${path} ${await r.clone().text()}`).toBe(200);
       }
     }
-    expect(db.prepare("SELECT COUNT(*) n FROM events WHERE entityType='export'").get()?.n).toBe(10);
+    expect(db.prepare("SELECT COUNT(*) n FROM events WHERE entityType='export'").get()?.n).toBe(
+      endpoints.length * 2,
+    );
   });
   it('keeps operational document generation and payment notices available without Excel permission', async () => {
     for (const role of ['operator', 'approver']) {

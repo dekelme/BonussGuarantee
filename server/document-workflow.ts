@@ -89,6 +89,10 @@ documentWorkflow.post('/guarantees/:id/document-data', async (c) => {
   }
   if (x.data.legacyMinimumFeeMinor !== old.data.legacyMinimumFeeMinor)
     requirePermission(u, 'sensitive');
+  if (x.data.fronterCostBps !== old.data.fronterCostBps) {
+    requirePermission(u, 'sensitive');
+    if (!g.fronterId) deny('יש לבחור פרונטר לפני קביעת עמלת פרונטר', 422);
+  }
   if (
     ['active', 'expired', 'claimed', 'returned'].includes(g.status) &&
     JSON.stringify(legalDocumentData(x.data)) !== JSON.stringify(legalDocumentData(old.data))

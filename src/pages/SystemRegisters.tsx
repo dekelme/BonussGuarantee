@@ -54,42 +54,44 @@ export function Fronters({
   return (
     <section className="panel">
       <h2>פרונטרים / גורמים מנפיקים</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>שם</th>
-            <th>מסגרת קיימת</th>
-            <th>עמלה שנתית</th>
-            <th>עריכת מסמכים</th>
-            <th>מצב</th>
-            <th>פעולות</th>
-          </tr>
-        </thead>
-        <tbody>
-          {bootstrap.fronters.map((f) => (
-            <tr key={f.id}>
-              <td>{f.name}</td>
-              <td>{money(f.limitMinor ?? 0)}</td>
-              <td>{(f.annualRateBps ?? 0) / 100}%</td>
-              <td>{money(f.documentFeeMinor ?? 0)}</td>
-              <td>{f.active === 0 ? 'לא פעיל' : 'פעיל'}</td>
-              <td>
-                {can(bootstrap.user.role, 'sensitive') && (
-                  <button
-                    className="button secondary"
-                    onClick={() => {
-                      setError('');
-                      setEditing(f);
-                    }}
-                  >
-                    עריכה
-                  </button>
-                )}
-              </td>
+      <div className="table-scroll" role="region" aria-label="טבלת פרונטרים" tabIndex={0}>
+        <table>
+          <thead>
+            <tr>
+              <th>שם</th>
+              <th>מסגרת קיימת</th>
+              <th>עמלה שנתית</th>
+              <th>עריכת מסמכים</th>
+              <th>מצב</th>
+              <th>פעולות</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {bootstrap.fronters.map((f) => (
+              <tr key={f.id}>
+                <td>{f.name}</td>
+                <td>{money(f.limitMinor ?? 0)}</td>
+                <td>{(f.annualRateBps ?? 0) / 100}%</td>
+                <td>{money(f.documentFeeMinor ?? 0)}</td>
+                <td>{f.active === 0 ? 'לא פעיל' : 'פעיל'}</td>
+                <td>
+                  {can(bootstrap.user.role, 'sensitive') && (
+                    <button
+                      className="button secondary"
+                      onClick={() => {
+                        setError('');
+                        setEditing(f);
+                      }}
+                    >
+                      עריכה
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {can(bootstrap.user.role, 'sensitive') && (
         <form className="form-grid" onSubmit={submit}>
           <label>

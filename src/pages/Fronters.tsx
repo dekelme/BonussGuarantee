@@ -41,7 +41,7 @@ export function FrontersPage({
               data={data.filter((r) => r.id !== 'bonuss')}
               total={total - direct}
               title="הנפקות לפי פרונטר"
-              formatValue={String}
+              valueType="count"
               totalLabel="ערבויות שהונפקו"
             />
           </section>
@@ -54,7 +54,7 @@ export function FrontersPage({
               ]}
               total={total}
               title="פרונטרים לעומת בונוס"
-              formatValue={String}
+              valueType="count"
               totalLabel="כל ההנפקות"
             />
           </section>

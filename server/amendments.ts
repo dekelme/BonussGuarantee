@@ -5,6 +5,7 @@ import {
   amendmentSchema,
   amendmentComparison,
   approvedAmendmentPricing,
+  earlyReturnPricing,
   type Amendment,
 } from '../shared/amendments';
 import {
@@ -191,6 +192,8 @@ const actionSchema = z.object({
   physicalReturned: z.boolean().default(false),
   physicalReturnedOn: z.iso.date().optional(),
   physicalReturnReference: z.string().trim().max(300).default(''),
+  returnOn: z.iso.date().optional(),
+  settlementKind: z.enum(['cash', 'credit']).default('cash'),
   verified: z.boolean().default(false),
   liabilityEnded: z.boolean().default(false),
 });
@@ -222,8 +225,10 @@ amendments.post('/amendments/:id/actions', async (c) => {
     if (a.status !== 'draft') deny('רק טיוטה ניתנת להגשה', 422);
     if (a.createdBy !== u.id && !can(u.role, 'sensitive'))
       deny('רק מקים הבקשה או מנהל יכול להגישה', 403);
-    await requiredDocument(db, a.id, 'טופס בקשת שינוי חתום');
-    if (a.kind === 'amend') f = await checkCapacity(db, g, a);
+    if (a.kind === 'amend') {
+      await requiredDocument(db, a.id, 'טופס בקשת שינוי חתום');
+      f = await checkCapacity(db, g, a);
+    }
     changes.status = 'approval';
   } else if (x.action === 'cancel') {
     requirePermission(u, 'write');
@@ -241,42 +246,51 @@ amendments.post('/amendments/:id/actions', async (c) => {
       if (
         !x.verified ||
         !x.reference ||
-        x.feeMinor === undefined ||
-        x.additionalDocumentFeeMinor === undefined ||
+        (a.kind === 'amend' &&
+          (x.feeMinor === undefined || x.additionalDocumentFeeMinor === undefined)) ||
         x.paidBeforeMinor === undefined
       )
         deny('נדרשים אימות המסמכים והסכום ששולם, חיוב מאושר ואסמכתה לאישור', 422);
       if (a.kind === 'amend') f = await checkCapacity(db, g, a);
       if (a.kind === 'earlyReturn' && !x.liabilityEnded)
-        deny('להחזרה מוקדמת נדרש אישור מנהל מפורש שהחבות הסתיימה לפי מסמך המוטב / המנפיק', 422);
-      const requestDocumentId = await requiredDocument(db, a.id, 'טופס בקשת שינוי חתום');
-      const draftDocumentId = await requiredDocument(
-        db,
-        a.id,
-        a.kind === 'amend' ? 'אישור נוסח שינוי חתום' : 'מסמך ביטול ממוטב / מנפיק',
-      );
+        deny('להחזרה מוקדמת נדרש אישור מנהל שהחבות הסתיימה', 422);
+      const earlyReturn = a.kind === 'earlyReturn';
+      const requestDocumentId = earlyReturn
+        ? null
+        : await requiredDocument(db, a.id, 'טופס בקשת שינוי חתום');
+      const evidence = earlyReturn ? await refundEvidence(db, a, x, u.id) : null;
+      const draftDocumentId = evidence
+        ? evidence.beneficiaryCancellationDocumentId
+        : await requiredDocument(db, a.id, 'אישור נוסח שינוי חתום');
       if (a.kind === 'amend' && x.minimumFeeMinor === undefined)
         deny('יש לאשר את עמלת המינימום לפי ההסכם, גם אם היא אפס', 422);
       if (a.kind === 'amend' && x.minimumDocumentFeeMinor === undefined)
         deny('יש לאשר מינימום לעריכת מסמכים לפי ההסכם, גם אם הוא אפס', 422);
       const draftSourceId =
         a.kind === 'amend' ? await requiredDocument(db, a.id, 'טיוטת שינוי') : null;
-      const pricing = approvedAmendmentPricing(
-        g,
-        a.proposed,
-        x.feeMinor,
-        x.additionalDocumentFeeMinor,
-        x.minimumFeeMinor,
-        x.minimumDocumentFeeMinor,
-      );
+      const returnOn = earlyReturn ? (x.returnOn ?? evidence?.physicalReturnedOn ?? today()) : null;
+      if (returnOn && (returnOn > today() || returnOn < (g.issuedAt?.slice(0, 10) ?? g.startsOn)))
+        deny('מועד סיום החבות חייב להיות ממועד ההנפקה ועד היום', 422);
+      const pricing = returnOn
+        ? earlyReturnPricing(g, returnOn)
+        : approvedAmendmentPricing(
+            g,
+            a.proposed,
+            x.feeMinor!,
+            x.additionalDocumentFeeMinor!,
+            x.minimumFeeMinor,
+            x.minimumDocumentFeeMinor,
+          );
       const deltaMinor = pricing.totalMinor - x.paidBeforeMinor;
-      if (deltaMinor < 0) Object.assign(changes, await refundEvidence(db, a, x, u.id));
+      if (evidence || deltaMinor < 0)
+        Object.assign(changes, evidence ?? (await refundEvidence(db, a, x, u.id)));
       Object.assign(changes, {
         status: deltaMinor === 0 ? 'ready' : 'payment',
         approvedBy: u.id,
         requestDocumentId,
         draftDocumentId,
         draftSourceId,
+        returnOn,
         approvedPricing: JSON.stringify(pricing),
         paidBeforeMinor: x.paidBeforeMinor,
         deltaMinor,
@@ -292,7 +306,8 @@ amendments.post('/amendments/:id/actions', async (c) => {
     if (
       !canReviewRecord(u, a.createdBy) ||
       !['payment', 'ready'].includes(a.status) ||
-      !(a.deltaMinor! < 0)
+      !(a.deltaMinor! < 0) ||
+      a.kind !== 'amend'
     )
       deny('אימות זכאות להחזר דורש מנהל ובקשה עם יתרה להחזר', 422);
     Object.assign(changes, await refundEvidence(db, a, x, u.id));
@@ -300,21 +315,26 @@ amendments.post('/amendments/:id/actions', async (c) => {
     requirePermission(u, 'write');
     if (a.status !== 'payment' || !x.reference || !x.verified)
       deny('יש לתעד גבייה או החזר שבוצעו בפועל, עם אסמכתה ואימות', 422);
-    Object.assign(changes, { status: 'ready', settlementReference: x.reference });
+    if (x.settlementKind === 'credit') {
+      requirePermission(u, 'sensitive');
+      if (!(a.deltaMinor! < 0)) deny('יתרת זכות זמינה רק כאשר יש סכום להחזר', 422);
+    }
+    Object.assign(changes, {
+      status: 'ready',
+      settlementReference: x.reference,
+      settlementKind: x.settlementKind,
+    });
   } else if (x.action === 'reverse') {
     requirePermission(u, 'sensitive');
     if (a.status !== 'ready' || !a.settlementReference || !x.reference || !x.verified)
       deny('נדרש לאמת השבת כסף שבוצעה בפועל עבור ההתחשבנות המתועדת, עם אסמכתה', 422);
-    Object.assign(changes, { status: 'payment', settlementReference: null });
+    Object.assign(changes, { status: 'payment', settlementReference: null, settlementKind: null });
   } else {
     requirePermission(u, 'write');
     if (a.status !== 'ready' || !x.verified || !x.reference || !a.approvedPricing)
       deny('נדרשים אישור, התחשבנות ומסמך סופי מאומת', 422);
-    const finalId = await requiredDocument(
-      db,
-      a.id,
-      a.kind === 'amend' ? 'שינוי סופי' : 'מסמך ביטול ממוטב / מנפיק',
-    );
+    const finalId =
+      a.kind === 'amend' ? await requiredDocument(db, a.id, 'שינוי סופי') : a.draftDocumentId;
     const feesId =
       a.kind === 'amend' ? await requiredDocument(db, a.id, 'נספח עמלות שינוי חתום') : null;
     Object.assign(changes, { status: 'applied', finalDocumentId: finalId, feesDocumentId: feesId });
@@ -370,6 +390,23 @@ amendments.post('/amendments/:id/actions', async (c) => {
       );
     }
   }
+  if (x.action === 'apply' && a.settlementKind === 'credit') {
+    extra.push(
+      db
+        .prepare(
+          'INSERT INTO customer_credit_movements(id,companyId,requestId,amendmentId,amountMinor,reference,actor) VALUES(?,?,?,?,?,?,?)',
+        )
+        .bind(
+          crypto.randomUUID(),
+          g.companyId,
+          g.id,
+          a.id,
+          -(a.deltaMinor ?? 0),
+          a.settlementReference,
+          u.id,
+        ),
+    );
+  }
   const keys = Object.keys(changes);
   const statements = [
     db
@@ -413,19 +450,26 @@ async function refundEvidence(
   x: z.infer<typeof actionSchema>,
   actor: string,
 ) {
-  if (
-    !x.physicalReturned ||
-    !x.physicalReturnedOn ||
-    x.physicalReturnedOn > today() ||
-    !x.physicalReturnReference ||
-    !x.verified
-  )
-    deny('להחזר נדרשים אימות החזרת הערבות הפיזית, תאריך החזרה ואסמכתה, ומכתב ביטול מהמוטב', 422);
+  const returned =
+    x.physicalReturned &&
+    x.physicalReturnedOn &&
+    x.physicalReturnedOn <= today() &&
+    x.physicalReturnReference;
+  const letter =
+    (await latestDocument(db, a.id, 'מכתב ביטול מהמוטב')) ??
+    (a.kind === 'earlyReturn' ? await latestDocument(db, a.id, 'מסמך ביטול ממוטב / מנפיק') : null);
+  if (!x.verified || (a.kind === 'earlyReturn' ? !returned && !letter : !returned || !letter))
+    deny(
+      a.kind === 'earlyReturn'
+        ? 'נדרש מכתב ביטול מהמוטב או תיעוד מאומת של החזרה פיזית'
+        : 'להחזר על שינוי נדרשים תיעוד החזרה פיזית וגם מכתב ביטול מהמוטב',
+      422,
+    );
   return {
-    physicalReturnedOn: x.physicalReturnedOn,
-    physicalReturnReference: x.physicalReturnReference,
+    physicalReturnedOn: returned ? x.physicalReturnedOn! : null,
+    physicalReturnReference: returned ? x.physicalReturnReference : null,
     refundVerifiedBy: actor,
-    beneficiaryCancellationDocumentId: await requiredDocument(db, a.id, 'מכתב ביטול מהמוטב'),
+    beneficiaryCancellationDocumentId: letter?.id ?? null,
   };
 }
 amendments.post('/amendments/:id/generate-document', async (c) => {
