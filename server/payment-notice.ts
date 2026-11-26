@@ -64,7 +64,7 @@ paymentNotices.get('/guarantees/:id/payment-notice', async (c) => {
   }).run();
   c.header(
     'Content-Security-Policy',
-    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    "default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
   );
   return c.html(`<!doctype html>
 <html lang="he" dir="rtl">
@@ -72,10 +72,13 @@ paymentNotices.get('/guarantees/:id/payment-notice', async (c) => {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width">
   <title>נספח עמלות ${escape(g.number ?? g.id)}</title>
+  <link rel="icon" type="image/jpeg" href="/bonuss-icon.jpg">
+  <link rel="stylesheet" href="/brand-loading.css">
   <style>
     body { font-family: Arial, sans-serif; color: #263f48; max-width: 760px; margin: 32px auto; padding: 20px; }
     header { background: #e7f4f7; border-radius: 8px; padding: 12px 18px; color: #21566a; }
-    header strong { font-size: 24px; }
+    header { display: flex; align-items: center; gap: 12px; }
+    header .bonuss-logo { --logo-width: 100px; print-color-adjust: exact; }
     h1 { font-size: 26px; border-bottom: 3px solid #acdae4; padding-bottom: 14px; }
     table { width: 100%; border-collapse: collapse; margin: 18px 0; }
     th, td { padding: 8px 10px; border-bottom: 1px solid #ddd; }
@@ -96,7 +99,7 @@ paymentNotices.get('/guarantees/:id/payment-notice', async (c) => {
   </style>
 </head>
 <body>
-  <header><strong>בונוס+</strong> · מערכת ניהול ערבויות</header>
+  <header><img class="bonuss-logo" src="/bonuss-logo.png" alt="א.ר.א.ב. בונוס">מערכת ניהול ערבויות</header>
   <h1>${internal ? 'דוח בקרה פנימי · פירוט חישוב העמלות' : 'פירוט עמלות לבקשת ערבות'}</h1>
   <p>מספר מערכת / בקשה: <bdi>${escape(g.number ?? g.id)}</bdi><br>
      גרסת נתונים: ${escape(g.version)}<br>

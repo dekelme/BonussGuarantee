@@ -7,9 +7,7 @@ export function BrandLoading({ full = false }: { full?: boolean }) {
       aria-live="polite"
       dir="rtl"
     >
-      <div className="brand-loading-logo" aria-label="בונוס פלוס">
-        בונוס<span aria-hidden="true">+</span>
-      </div>
+      <img className="bonuss-logo brand-loading-logo" src="/bonuss-logo.png" alt="א.ר.א.ב. בונוס" />
       <span className="brand-loading-title">ניהול ערבויות</span>
       <div className="brand-loading-track" aria-hidden="true">
         <span />

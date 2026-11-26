@@ -123,9 +123,7 @@ export function Authentication({ children }: { children: ReactNode }) {
     <div className="login-screen">
       <section className="login-window">
         <aside className="login-brand">
-          <strong>
-            בונוס<span>+</span>
-          </strong>
+          <img className="bonuss-logo" src="/bonuss-logo.png" alt="א.ר.א.ב. בונוס" />
           <span>ניהול ערבויות</span>
           <ShieldCheck size={32} />
         </aside>

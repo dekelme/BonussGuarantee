@@ -135,8 +135,12 @@ export default function App() {
   return (
     <div className="workbench">
       <aside className={`work-rail ${mobile ? 'is-open' : ''}`}>
-        <button className="rail-brand" onClick={() => navigate('guarantees', 'active')}>
-          בונוס<span>+</span>
+        <button
+          className="rail-brand"
+          aria-label="לערבויות הפעילות"
+          onClick={() => navigate('guarantees', 'active')}
+        >
+          <img className="bonuss-logo" src="/bonuss-logo.png" alt="" />
         </button>
         <button
           className="rail-close icon-button"

@@ -170,17 +170,11 @@ body {
   direction: rtl;
 }
 .rail-brand {
-  text-align: center;
-  font-size: 29px;
-  font-weight: 700;
-  letter-spacing: -1px;
+  display: grid;
+  place-items: center;
+  padding: 0;
   margin-bottom: 0;
   flex-shrink: 0;
-  color: #194b58;
-}
-.rail-brand span {
-  font-weight: 400;
-  color: #fdf7dc;
 }
 .work-rail nav {
   display: grid;
@@ -639,12 +633,8 @@ td small,
   gap: 8px;
   direction: rtl;
 }
-.login-brand strong {
-  font-size: 42px;
-  font-weight: 600;
-}
-.login-brand strong span {
-  color: #fff9e0;
+.login-brand .bonuss-logo {
+  --logo-width: 148px;
 }
 .login-brand > span {
   font-size: 14px;
@@ -802,7 +792,7 @@ td small,
     gap: 8px;
   }
   .rail-brand {
-    font-size: 26px;
+    --logo-width: 94px;
   }
   .work-rail nav {
     grid-auto-rows: minmax(20px, 1fr);
@@ -919,8 +909,8 @@ td small,
     flex-direction: row;
     justify-content: center;
   }
-  .login-brand strong {
-    font-size: 28px;
+  .login-brand .bonuss-logo {
+    --logo-width: 100px;
   }
   .login-brand svg {
     display: none;
