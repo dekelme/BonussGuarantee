@@ -10,6 +10,7 @@ alerts.post('/alerts/resolve', async (c) => {
   const x = z
     .object({ id: z.string().min(1).max(200), reason: z.string().trim().min(3).max(500) })
     .parse(await c.req.json());
+  if (x.id.startsWith('pending-payment:')) deny('ההתראה נסגרת עם תיעוד תשלום בכרטיס הערבות', 422);
   const alert = (await portfolio(c.env.DB)).alerts.find((a) => a.id === x.id);
   if (!alert) deny('ההתראה אינה פתוחה או שאינה קיימת. יש לרענן את הרשימה.', 409);
   await c.env.DB.batch([

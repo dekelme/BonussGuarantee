@@ -1,3 +1,4 @@
+import { SearchableSelect } from '../components/SearchableSelect';
 import { useQueryState, updateView } from '../lib/query-state';
 import { useApi } from '../lib/api';
 import { reviewScopes, type ReviewTask } from '../../shared/reviews';
@@ -26,6 +27,9 @@ export function Reviews({
     'all',
   ]);
   const [page, setPage] = useQueryState('reviews.page', 1);
+  const amendments = useApi<
+    { id: string; requestId: string; kind: string; companyName: string; number: string }[]
+  >(can(user.role, 'sensitive') ? '/reviews/pending-amendments' : null, revision);
   const { data, error, loading } = useApi<{ items: QueueTask[]; total: number; pageSize: number }>(
     `/reviews?${new URLSearchParams({ scope, status, page: String(page) })}`,
     revision,
@@ -39,30 +43,59 @@ export function Reviews({
         </button>
       )}
       <p className="form-note">בדיקות שנשלחו אליך ובקשות שפתחת. חיתום ומשפטי מטופלים במקביל.</p>
+      {!!amendments.data?.length && (
+        <div className="info-box">
+          <h3>שינויים בערבויות הממתינים לאישור ({amendments.data.length})</h3>
+          <ul>
+            {amendments.data.map((a) => (
+              <li key={a.id}>
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={() =>
+                    updateView(
+                      {
+                        guarantee: a.requestId,
+                        'guarantee.tab': 'changes',
+                        'guarantee.change': a.id,
+                      },
+                      'push',
+                    )
+                  }
+                >
+                  {a.number ?? a.requestId.slice(0, 8)} · {a.companyName} ·{' '}
+                  {a.kind === 'earlyReturn' ? 'החזרה מוקדמת' : 'שינוי ערבות'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <ErrorBox message={amendments.error} />
       <div className="filter-toolbar">
-        <select
-          aria-label="תחום תור העבודה"
+        <SearchableSelect
+          label="תחום תור העבודה"
           value={scope}
-          onChange={(e) => {
-            setScope(e.target.value);
+          onValueChange={(selection) => {
+            setScope(selection);
             setPage(1);
           }}
         >
           <option value="mine">המשימות והבקשות שלי</option>
           <option value="all">כל הבקשות</option>
-        </select>
-        <select
-          aria-label="מצב אישור"
+        </SearchableSelect>
+        <SearchableSelect
+          label="מצב אישור"
           value={status}
-          onChange={(e) => {
-            setStatus(e.target.value);
+          onValueChange={(selection) => {
+            setStatus(selection);
             setPage(1);
           }}
         >
           <option value="pending">ממתינות לבדיקה</option>
           <option value="returned">הוחזרו / דורשות בדיקה מחדש</option>
           <option value="all">כל המצבים</option>
-        </select>
+        </SearchableSelect>
       </div>
       <ErrorBox message={error} />
       {loading ? (

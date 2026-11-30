@@ -1,3 +1,4 @@
+import { SearchableSelect } from './SearchableSelect';
 import { NumberInput } from './NumberInput';
 import {
   facilityStatuses,
@@ -85,21 +86,21 @@ export function FacilityRegister({
           value={search}
           onChange={(e) => change(setSearch, e.target.value)}
         />
-        <select
-          aria-label="מצב מסגרת"
+        <SearchableSelect
+          label="מצב מסגרת"
           value={status}
-          onChange={(e) => change(setStatus, e.target.value)}
+          onValueChange={(selection) => change(setStatus, selection)}
         >
           {Object.entries({ '': 'כל המצבים', ...facilityStatuses }).map(([v, l]) => (
             <option key={v} value={v}>
               {l}
             </option>
           ))}
-        </select>
-        <select
-          aria-label="רמת ניצול"
+        </SearchableSelect>
+        <SearchableSelect
+          label="רמת ניצול"
           value={risk}
-          onChange={(e) => change(setRisk, e.target.value)}
+          onValueChange={(selection) => change(setRisk, selection)}
         >
           {Object.entries({
             '': 'כל רמות הניצול',
@@ -111,11 +112,11 @@ export function FacilityRegister({
               {l}
             </option>
           ))}
-        </select>
-        <select
-          aria-label="מיון מסגרות"
+        </SearchableSelect>
+        <SearchableSelect
+          label="מיון מסגרות"
           value={sort}
-          onChange={(e) => change(setSort, e.target.value)}
+          onValueChange={(selection) => change(setSort, selection)}
         >
           {Object.entries({
             name: 'שם מסגרת',
@@ -128,15 +129,15 @@ export function FacilityRegister({
               {l}
             </option>
           ))}
-        </select>
-        <select
-          aria-label="כיוון מיון"
+        </SearchableSelect>
+        <SearchableSelect
+          label="כיוון מיון"
           value={direction}
-          onChange={(e) => change(setDirection, e.target.value)}
+          onValueChange={(selection) => change(setDirection, selection)}
         >
           <option value="asc">עולה</option>
           <option value="desc">יורד</option>
-        </select>
+        </SearchableSelect>
         {can(user.role, 'export') && (
           <button className="button secondary" disabled={exporting} onClick={exportRows}>
             {exporting ? 'מייצא…' : 'ייצוא מסגרות'}
@@ -208,7 +209,10 @@ export function FacilityRegister({
                         </>
                       )}
                     </td>
-                    <td>{facilityStatuses[effectiveFacilityStatus(f)]}</td>
+                    <td>
+                      {facilityStatuses[effectiveFacilityStatus(f)]}
+                      {!!f.claimHold && <small className="payment-warning">מוקפאת עקב חילוט</small>}
+                    </td>
                     <td>{money(f.limitMinor)}</td>
                     <td>{money(f.activeMinor)}</td>
                     <td>{money(f.reservedMinor)}</td>

@@ -1,3 +1,4 @@
+import { SearchableSelect } from '../components/SearchableSelect';
 import { useState, type FormEvent } from 'react';
 import { can, type User } from '../../shared/domain';
 import {
@@ -158,7 +159,8 @@ export function CreditConversionReport({ user, revision }: { user: User; revisio
             error={error}
           >
             <Field label="סיווג *">
-              <select
+              <SearchableSelect
+                label="סיווג *"
                 name="creditClass"
                 defaultValue={
                   isSelectableCreditClass(editing.creditClass) ? editing.creditClass : ''
@@ -173,7 +175,7 @@ export function CreditConversionReport({ user, revision }: { user: User; revisio
                       {c.name} · {c.bps / 100}%
                     </option>
                   ))}
-              </select>
+              </SearchableSelect>
             </Field>
             {editing.kind === 'guarantee' && (
               <Field

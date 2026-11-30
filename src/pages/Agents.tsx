@@ -1,3 +1,4 @@
+import { SearchableSelect } from '../components/SearchableSelect';
 import { NumberInput } from '../components/NumberInput';
 import { ResourceReference } from '../components/ResourceReference';
 import { updateView, useQueryState } from '../lib/query-state';
@@ -177,12 +178,16 @@ export function Agents({
                           )}
                           <button
                             className="button secondary"
-                            onClick={() => {
-                              setAgentId(a.id);
-                              setTab('commissions');
-                            }}
+                            onClick={() =>
+                              updateView({
+                                'agents.id': a.id,
+                                'agents.tab': 'settlements',
+                                'settlement.method': a.settlementMethod,
+                                'settlement.page': 1,
+                              })
+                            }
                           >
-                            התחשבנות
+                            חישוב התחשבנות
                           </button>
                         </td>
                       </tr>
@@ -344,7 +349,11 @@ function AgentForm({
             />
           </Field>
           <Field label="שיטת התחשבנות">
-            <select name="settlementMethod" defaultValue={a?.settlementMethod ?? 'quarterAccrued'}>
+            <SearchableSelect
+              label="שיטת התחשבנות"
+              name="settlementMethod"
+              defaultValue={a?.settlementMethod ?? 'quarterAccrued'}
+            >
               {a?.settlementMethod === 'legacy' && (
                 <option value="legacy">הסכם קיים · רבעונית מצטברת לפי גבייה</option>
               )}
@@ -353,13 +362,17 @@ function AgentForm({
                   {label}
                 </option>
               ))}
-            </select>
+            </SearchableSelect>
           </Field>
           <Field label="בסיס לחישוב העמלה">
-            <select name="settlementBasis" defaultValue={a?.settlementBasis ?? 'collected'}>
+            <SearchableSelect
+              label="בסיס לחישוב העמלה"
+              name="settlementBasis"
+              defaultValue={a?.settlementBasis ?? 'collected'}
+            >
               <option value="collected">עמלת הערבות שנגבתה בפועל, לפני מע״מ</option>
               <option value="principal">קרן הערבות בעת ההנפקה</option>
-            </select>
+            </SearchableSelect>
           </Field>
           <Field label="הערות להסכם">
             <textarea name="notes" defaultValue={a?.notes} />
@@ -418,16 +431,17 @@ function CommissionReport({
     <section className="panel">
       <div className="filter-toolbar">
         <Field label="סינון רבעון לפי">
-          <select
+          <SearchableSelect
+            label="סינון רבעון לפי"
             value={quarterField}
-            onChange={(e) => {
-              setQuarterField(e.target.value as CommissionQuarterField);
+            onValueChange={(selection) => {
+              setQuarterField(selection as CommissionQuarterField);
               setPage(1);
             }}
           >
             <option value="collected">מועד גבייה בפועל</option>
             <option value="due">מועד תשלום צפוי לסוכן</option>
-          </select>
+          </SearchableSelect>
         </Field>
         <Field label="רבעון (למשל 2027-Q1)">
           <input

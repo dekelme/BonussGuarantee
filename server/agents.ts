@@ -41,7 +41,15 @@ agents.get('/agents', async (c) => {
   return c.json({ items: rows.results, total: count?.total ?? 0, page, pageSize: 50 });
 });
 agents.get('/agents/options', async (c) =>
-  c.json((await c.env.DB.prepare('SELECT id,name FROM agents ORDER BY name,id').all()).results),
+  c.json(
+    (
+      await c.env.DB.prepare(
+        'SELECT id,name,registration FROM agents' +
+          (c.req.query('active') === 'true' ? ' WHERE active=1' : '') +
+          ' ORDER BY name,id',
+      ).all()
+    ).results,
+  ),
 );
 agents.post('/agents', async (c) => {
   const user = c.get('user');

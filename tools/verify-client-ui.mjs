@@ -26,7 +26,36 @@ const check = (name) => {
   checks.push(name);
   console.log('PASS ' + name);
 };
-const label = (text) => page.getByLabel(text, { exact: false });
+const label = (text) =>
+  page.getByLabel(text, { exact: false }).and(page.locator('input, select, textarea'));
+async function choose(control, option) {
+  control = control.and(page.locator('input, select'));
+  if ((await control.getAttribute('role')) !== 'combobox') {
+    await control.selectOption(option);
+    return;
+  }
+  await control.click();
+  const list = page.getByRole('listbox');
+  await list.waitFor();
+  const below = await control.evaluate((field) => {
+    const options = document.getElementById(field.getAttribute('aria-controls'));
+    if (!options) return false;
+    return options.getBoundingClientRect().top >= field.getBoundingClientRect().bottom - 1;
+  });
+  assert(below, 'Dropdown must open below the field, including after scrolling a modal');
+  const choices = list.getByRole('option');
+  const target =
+    typeof option === 'string'
+      ? choices.and(page.locator(`[data-option-value="${option}"]`))
+      : option.label
+        ? page.getByRole('listbox').getByRole('option', { name: option.label, exact: true })
+        : choices.nth(option.index);
+  await target.click();
+}
+async function selectedValue(control) {
+  return (await control.getAttribute('data-value')) ?? control.inputValue();
+}
+
 const button = (text) => page.getByRole('button', { name: text, exact: true });
 const nav = (text) =>
   page.getByRole('navigation').getByRole('button', { name: text, exact: false }).click();
@@ -74,14 +103,17 @@ try {
   const applicationRow = page.getByRole('row').filter({
     has: page.getByRole('cell', { name: 'טופס בקשה', exact: true }),
   });
-  await applicationRow.getByRole('button', { name: 'תיעוד חתימה', exact: true }).click();
+  await applicationRow.getByRole('button', { name: /^(שינוי )?תיעוד חתימה$/ }).click();
   const directLink = button('קישור או העלאה של טופס חתום');
   if (await directLink.isVisible()) await directLink.click();
   const folder = String.raw`\\qa-server\signed applications`;
   await label('קישור או נתיב למסמך החתום').fill(folder);
   await label('שם החותם מטעם הלקוח *').fill('לקוח בדיקה');
   await label('תאריך חתימת הלקוח *').fill(today);
-  await page.getByRole('checkbox', { name: /בדקתי שהעותק נחתם/ }).check();
+  const signatureCheck = page.getByRole('checkbox', { name: /בדקתי שהעותק נחתם/ });
+  const checkboxBounds = await signatureCheck.boundingBox();
+  assert(checkboxBounds && checkboxBounds.width <= 20 && checkboxBounds.height <= 20);
+  await signatureCheck.check();
   await clickPost('שמירת בדיקת חתימה', '/received-application');
   await applicationRow.getByText(/נבדקה חתימת לקוח בדיקה/).waitFor();
   check('Existing request accepts a folder link directly from its signature form');
@@ -97,16 +129,26 @@ try {
   await page.mouse.click(10, 10);
   assert.equal(await page.locator('dialog[open]').count(), 1);
   check('Required claim days starts blank and backdrop preserves modal');
-  await label('הלקוח / בעל המסגרת *').selectOption('c1');
-  await label('החברה הנערבת *').selectOption('c2');
-  await label('ענף משק עיקרי *').selectOption({ label: 'בינוי ונדל״ן' });
-  await label('המוטב *').selectOption('b1');
+  const owner = label('הלקוח / בעל המסגרת *');
+  const directory = await api('/bootstrap');
+  const customer = directory.data.companies.find(({ id }) => id === 'c1');
+  assert(customer?.registration);
+  await owner.fill(customer.registration);
+  const matches = page.getByRole('listbox').getByRole('option');
+  await matches.getByText(customer.name, { exact: true }).waitFor();
+  assert.equal(await matches.count(), 1);
+  await owner.press('Enter');
+  assert.equal(await selectedValue(owner), 'c1');
+  check('Customer search finds the exact company registration and supports keyboard selection');
+  await choose(label('החברה הנערבת *'), 'c2');
+  await choose(label('ענף משק עיקרי *'), { label: 'בינוי ונדל״ן' });
+  await choose(label('המוטב *'), 'b1');
   await page
     .locator('summary')
     .filter({ hasText: /^מוטבים נוספים/ })
     .click();
-  await label('מוטב נוסף 1 (רשות)').selectOption('b2');
-  await label('מוטב נוסף 2 (רשות)').selectOption('b3');
+  await choose(label('מוטב נוסף 1 (רשות)'), 'b2');
+  await choose(label('מוטב נוסף 2 (רשות)'), 'b3');
   await label('סכום הקרן בש״ח *').fill('999999999');
   await page.getByText(/הסכום חורג מהיתרה הפנויה/).waitFor();
   await label('סכום הקרן בש״ח *').fill('123456.78');
@@ -115,23 +157,22 @@ try {
     .locator('summary')
     .filter({ hasText: /^הצמדה ותמחור חריג/ })
     .click();
-  await label('סוג המדד').selectOption('120010');
-  await Promise.all([savedDraft(), label('שנת מדד הבסיס').selectOption('2026')]);
+  await choose(label('סוג המדד'), '120010');
+  await Promise.all([savedDraft(), choose(label('שנת מדד הבסיס'), '2026')]);
   await page.reload();
   await button('בקשה חדשה').click();
   await label('מוטב נוסף 2 (רשות)').waitFor();
   await page.getByText(/שוחזרה טיוטת/).waitFor();
   assert.equal(await label('סכום הקרן בש״ח *').inputValue(), '123,456.78');
-  assert.equal(await label('מוטב נוסף 2 (רשות)').inputValue(), 'b3');
+  assert.equal(await selectedValue(label('מוטב נוסף 2 (רשות)')), 'b3');
   assert.equal(await label('שנת מדד הבסיס').inputValue(), '2026');
   check('Draft restores parties, amount and partially chosen index after refresh');
-  await label('חודש וערך בסיס').selectOption('qa-base');
+  await choose(label('חודש וערך בסיס'), 'qa-base');
   await label('סיום תוקף *').fill('2027-07-01');
   await label('ימי חילוט *').fill('14');
   await page.locator('summary').filter({ hasText: 'פרטים משלימים' }).click();
   await label('מספר הזמנה / חוזה').fill('QA-' + Date.now());
-  if (fronterId)
-    await page.locator('select').filter({ hasText: 'ללא פרונטר' }).selectOption(fronterId);
+  if (fronterId) await choose(page.getByLabel('פרונטר', { exact: true }), fronterId);
   // Test nested form and Escape without losing the parent.
   await button('הקמת מוטב חדש').click();
   await page
@@ -143,7 +184,7 @@ try {
   await page.locator('dialog').last().getByLabel('ימי חילוט *', { exact: true }).waitFor();
   assert.equal(await label('סכום הקרן בש״ח *').inputValue(), '123,456.78');
   check('Inline beneficiary creation preserves parent values');
-  await label('המוטב *').selectOption('b1');
+  await choose(label('המוטב *'), 'b1');
   await button('המשך לבדיקה').click();
   await label('קישור או נתיב למסמך החתום').fill(String.raw`\\qa-server\signed-application.pdf`);
   await label('שם החותם מטעם הלקוח *').fill('לקוח בדיקה');
@@ -262,18 +303,18 @@ try {
   check('Fee annex generates a downloadable Word document from saved pricing');
   async function linkDocument(kind) {
     await button('הוספת מסמך / עותק חתום').click();
+    await choose(label('סוג מסמך'), kind);
     await label('שם המסמך').fill(kind + ' QA');
-    await label('סוג מסמך').selectOption(kind);
     await label('קישור או נתיב רשת למסמך').fill(String.raw`\\qa-server\signed.pdf`);
     await clickPost('שמירת מסמך', '/api/documents');
   }
-  await linkDocument('נספח עמלות חתום');
-  await feeRow.getByRole('button', { name: 'תיעוד חתימה', exact: true }).click();
-  await label('עותק חתום').selectOption({ index: 1 });
-  await label('שם החותם').fill('לקוח בדיקה');
-  await label('תיעוד הבדיקה').fill('בדיקת ממשק — חתימת לקוח');
+  await button('הוספת מסמך / עותק חתום').click();
+  await choose(label('סוג מסמך'), 'נספח עמלות חתום');
+  await label('קישור או נתיב למסמך החתום').fill(String.raw`\\qa-server\fees.pdf`);
+  await label('שם החותם מטעם הלקוח *').fill('לקוח בדיקה');
+  await label('תאריך חתימת הלקוח *').fill(today);
   await page.getByRole('checkbox', { name: /בדקתי שהעותק נחתם בידי/ }).check();
-  await clickPost('שמירת בדיקת חתימה', '/customer-signature');
+  await clickPost('שמירת מסמך', '/received-signed-document');
   await button('נוסח והנפקה').click();
   await label('אסמכתה').fill('QA-REVIEW');
   await label('הערת בדיקה').fill('בדיקת נוסח עצמאית');
@@ -294,7 +335,7 @@ try {
     const evidenceForm = page
       .locator('form')
       .filter({ has: page.getByRole('heading', { name: 'אימות המסמך החתום אצל הפרונטר' }) });
-    await evidenceForm.getByLabel('מסמך ערבות סופית').selectOption({ index: 1 });
+    await choose(evidenceForm.getByLabel('מסמך ערבות סופית'), { index: 1 });
     await evidenceForm.getByLabel('אסמכתה', { exact: true }).fill('QA-FRONTER');
     await evidenceForm.getByLabel('הערת בדיקה', { exact: true }).fill('אימות מסמך סופי חתום');
     await evidenceForm.getByRole('checkbox').check();
@@ -320,11 +361,11 @@ try {
     check('Reuse preserves the existing draft until the user explicitly discards it');
   }
   await page.getByText(/פרטי הבסיס מולאו/).waitFor();
-  assert.equal(await label('הלקוח / בעל המסגרת *').inputValue(), 'c1');
-  assert.equal(await label('החברה הנערבת *').inputValue(), 'c2');
-  assert.equal(await label('המוטב *').inputValue(), 'b1');
+  assert.equal(await selectedValue(label('הלקוח / בעל המסגרת *')), 'c1');
+  assert.equal(await selectedValue(label('החברה הנערבת *')), 'c2');
+  assert.equal(await selectedValue(label('המוטב *')), 'b1');
   assert.equal(await label('סכום הקרן בש״ח *').inputValue(), '');
-  await label('המסגרת שממנה מנוצל הקפסיטי').selectOption({ label: 'ללא מסגרת' });
+  await choose(label('המסגרת שממנה מנוצל הקפסיטי'), { label: 'ללא מסגרת' });
   await label('סכום הקרן בש״ח *').fill('1000');
   await label('סיום תוקף *').fill('2027-07-01');
   await label('ימי חילוט *').fill('0');

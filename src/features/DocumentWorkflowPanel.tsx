@@ -1,7 +1,8 @@
+import { SearchableSelect } from '../components/SearchableSelect';
 import { ResourceReference } from '../components/ResourceReference';
 import { ReceivedDocumentInput } from '../components/ReceivedDocumentInput';
 import { emptyReceipt, type ReceiptDraft } from '../../shared/received-document';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { can, today, type Guarantee, type User, type DocumentLink } from '../../shared/domain';
 import {
   templateKinds,
@@ -21,12 +22,14 @@ export function DocumentWorkflowPanel({
   documents,
   revision,
   onSaved,
+  workflowTarget,
 }: {
   guarantee: Guarantee;
   user: User;
   documents: DocumentLink[];
   revision: number;
   onSaved: () => void;
+  workflowTarget?: { id: string };
 }) {
   const {
     data: workflow,
@@ -51,6 +54,17 @@ export function DocumentWorkflowPanel({
   const [linkApplication, setLinkApplication] = useState(false);
   const editable = can(user.role, 'write');
   const legalLocked = ['active', 'expired', 'claimed', 'returned'].includes(g.status);
+  useEffect(() => {
+    if (!editable || !workflowTarget || !workflow || loading) return;
+    const kind = workflowTarget.id as TemplateKind;
+    if (!Object.hasOwn(templateKinds, kind)) return;
+    if (kind === 'draft' && !workflow.sourceIds.draft && !legalLocked) {
+      setReceivingWording(true);
+    } else if (kind === 'request' || workflow.sourceIds[kind]) {
+      setLinkApplication(false);
+      setSignatureKind(kind);
+    }
+  }, [workflowTarget, editable, legalLocked, !!workflow, loading]);
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
     setFailure('');
@@ -217,7 +231,11 @@ export function DocumentWorkflowPanel({
             {receivingWording ? 'סגירת קליטת הנוסח' : 'קליטת נוסח מאושר וחתום מהלקוח'}
           </button>
           {receivingWording && (
-            <form onSubmit={(event) => saveReceipt(event, 'wording')}>
+            <form
+              data-workflow-target="draft"
+              tabIndex={-1}
+              onSubmit={(event) => saveReceipt(event, 'wording')}
+            >
               <ReceivedDocumentInput
                 title="נוסח הערבות שהלקוח אישר בחתימה"
                 value={wordingReceipt}
@@ -248,7 +266,7 @@ export function DocumentWorkflowPanel({
                 signed = workflow.signed.find((s) => s.kind === kind && s.sourceId === latest?.id);
               const optional = kind === 'assignment' && !p.assignmentRequired;
               return (
-                <tr key={kind}>
+                <tr key={kind} data-workflow-target={kind} tabIndex={-1}>
                   <td>
                     {label}
                     {optional && <small>לא נדרש בהסכמות הנוכחיות</small>}
@@ -289,7 +307,7 @@ export function DocumentWorkflowPanel({
                                 setSignatureKind(kind);
                               }}
                             >
-                              תיעוד חתימה
+                              {signed ? 'שינוי תיעוד חתימה' : 'תיעוד חתימה'}
                             </button>
                           )}
                         </>
@@ -304,7 +322,12 @@ export function DocumentWorkflowPanel({
       </div>
       {dirty && <p className="form-note">יש לשמור את השינויים לפני הפקת מסמך או תיעוד חתימה.</p>}
       {editable && directApplication && (
-        <form className="record-form" onSubmit={(event) => saveReceipt(event, 'application')}>
+        <form
+          className="record-form"
+          data-workflow-target="request"
+          tabIndex={-1}
+          onSubmit={(event) => saveReceipt(event, 'application')}
+        >
           <ReceivedDocumentInput
             title="תיעוד חתימה על טופס הבקשה"
             value={applicationReceipt}
@@ -337,7 +360,12 @@ export function DocumentWorkflowPanel({
         signatureKind &&
         !directApplication &&
         (source || signatureKind === 'request') && (
-          <form className="record-form" onSubmit={(e) => sign(e, source)}>
+          <form
+            className="record-form"
+            data-workflow-target={signatureKind}
+            tabIndex={-1}
+            onSubmit={(e) => sign(e, source)}
+          >
             <h3>
               בדיקת עותק חתום — {templateKinds[signatureKind]}{' '}
               {source && signatureKind !== 'request' ? `· גרסה ${source.version}` : ''}
@@ -357,14 +385,14 @@ export function DocumentWorkflowPanel({
             )}
             <div className="form-grid">
               <Field label="עותק חתום">
-                <select name="documentId" required defaultValue="">
+                <SearchableSelect label="עותק חתום" name="documentId" required defaultValue="">
                   <option value="">בחירת מסמך</option>
                   {signedCopies.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.name} · גרסה {d.version}
                     </option>
                   ))}
-                </select>
+                </SearchableSelect>
               </Field>
               <Field label="שם החותם">
                 <input name="signerName" required maxLength={200} />
@@ -448,20 +476,28 @@ export function DocumentWorkflowPanel({
                   />
                 </Field>
                 <Field label="מטבע החוזה">
-                  <select name="contractCurrency" defaultValue={p.contractCurrency}>
+                  <SearchableSelect
+                    label="מטבע החוזה"
+                    name="contractCurrency"
+                    defaultValue={p.contractCurrency}
+                  >
                     <option>ILS</option>
                     <option>USD</option>
                     <option>EUR</option>
-                  </select>
+                  </SearchableSelect>
                 </Field>
                 <Field label="תוקף החוזה">
                   <input type="date" name="contractEndsOn" defaultValue={p.contractEndsOn ?? ''} />
                 </Field>
                 <Field label="בחירת נוסח בטופס הבקשה">
-                  <select name="wordingSource" defaultValue={p.wordingSource}>
+                  <SearchableSelect
+                    label="בחירת נוסח בטופס הבקשה"
+                    name="wordingSource"
+                    defaultValue={p.wordingSource}
+                  >
                     <option value="attached">נוסח מצורף מהלקוח</option>
                     <option value="existing">נוסח קיים אצלנו</option>
-                  </select>
+                  </SearchableSelect>
                 </Field>
                 <Field label="מספר / סימוכין להצגה בטיוטה">
                   <input

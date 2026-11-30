@@ -45,6 +45,36 @@ reviews.get('/reviewers', async (c) => {
   ).all<User>();
   return c.json(rows.results);
 });
+const pendingAmendments = `FROM guarantee_amendments a
+ JOIN requests r ON r.id=a.requestId JOIN companies co ON co.id=r.companyId
+ LEFT JOIN guarantees g ON g.requestId=a.requestId
+ WHERE a.status='approval' AND r.version=a.baseVersion AND r.releasedAt IS NULL`;
+reviews.get('/reviews/pending-amendments', async (c) => {
+  const user = c.get('user');
+  requirePermission(user, 'sensitive');
+  const rows = await c.env.DB.prepare(
+    `SELECT a.id,a.requestId,a.kind,co.name companyName,g.number
+     ${pendingAmendments} ORDER BY a.createdAt,a.id`,
+  ).all();
+  return c.json(rows.results);
+});
+reviews.get('/reviews/counts', async (c) => {
+  const user = c.get('user');
+  const [tasks, amendments] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT COUNT(DISTINCT r.id) total FROM current_review_tasks t
+      JOIN requests r ON r.id=t.requestId JOIN workflow_review_readiness w ON w.requestId=r.id
+      WHERE t.assigneeId=? AND t.decision IS NULL AND w.returned=0 AND w.current=1
+      AND r.status IN ('draft','approval','payment','ready')`,
+    )
+      .bind(user.id)
+      .first<{ total: number }>(),
+    ['manager', 'admin'].includes(user.role)
+      ? c.env.DB.prepare('SELECT COUNT(*) total ' + pendingAmendments).first<{ total: number }>()
+      : null,
+  ]);
+  return c.json({ total: (tasks?.total ?? 0) + (amendments?.total ?? 0) });
+});
 reviews.get('/reviews', async (c) => {
   const user = c.get('user'),
     page = pageNumber(c.req.query('page'));

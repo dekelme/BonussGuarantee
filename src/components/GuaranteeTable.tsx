@@ -49,6 +49,7 @@ export function GuaranteeTable({
               </td>
               <td>
                 <Badge status={g.status} />
+                {!!g.paymentDeferred && <small className="payment-warning">טרם תועד תשלום</small>}
               </td>
               <td className="progress-cell">
                 <Progress status={g.status} />

@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import type { Company } from '../../shared/domain';
+import { matchesSearchText, searchTerms } from '../lib/search-text';
 export function CompanySelection({
   companies,
   primaryId,
@@ -10,6 +11,7 @@ export function CompanySelection({
   selected?: string[];
 }) {
   const [search, setSearch] = useState('');
+  const terms = searchTerms(search);
   const [checked, setChecked] = useState(new Set(selected));
   const { children, sorted } = useMemo(() => {
     const children = new Set([primaryId]),
@@ -46,7 +48,7 @@ export function CompanySelection({
       />
       <div className="checkbox-grid">
         {sorted.map((c) => (
-          <label key={c.id} hidden={!!search && !`${c.name} ${c.registration}`.includes(search)}>
+          <label key={c.id} hidden={!matchesSearchText(`${c.name} ${c.registration}`, terms)}>
             <input
               name="companyIds"
               type="checkbox"

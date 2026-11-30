@@ -180,6 +180,16 @@ export async function portfolio(db: D1Database) {
     db.prepare('SELECT id FROM alert_resolutions').all<{ id: string }>(),
   ]);
   const result = summarize(rows.results.map(mapGuarantee), facilities);
+  for (const g of rows.results.filter((row) => row.status === 'active' && row.paymentDeferred))
+    result.alerts.push({
+      id: `pending-payment:${g.id}`,
+      entityId: g.id,
+      title: 'ערבות הונפקה וטרם תועד תשלום',
+      detail: g.companyName,
+      severity: 'warning',
+      dueOn: g.issuedAt?.slice(0, 10) ?? result.asOf,
+      owner: 'תפעול ערבויות',
+    });
   const [collateral, approvals, syncs, valuations, issuance, amendments] = await Promise.all([
     db
       .prepare(
@@ -243,6 +253,22 @@ export async function portfolio(db: D1Database) {
       owner: item.owner,
     });
   result.alerts.push(...issuance);
+  const expiredEligibility = await db
+    .prepare(
+      'SELECT e.facilityId,e.endsOn,a.name FROM facility_agent_eligibility e JOIN agents a ON a.id=e.agentId WHERE e.endsOn<?',
+    )
+    .bind(result.asOf)
+    .all<{ facilityId: string; endsOn: string; name: string }>();
+  for (const e of expiredEligibility.results)
+    result.alerts.push({
+      id: `agent-eligibility:${e.facilityId}:${e.endsOn}`,
+      entityId: e.facilityId,
+      title: 'תקופת זכאות סוכן הסתיימה',
+      detail: e.name,
+      dueOn: e.endsOn,
+      severity: 'warning',
+      owner: 'מנהל עסקי',
+    });
   for (const x of collateral.results)
     result.alerts.push({
       id: `collateral:${x.id}:${x.expiresOn}`,

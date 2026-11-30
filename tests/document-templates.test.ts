@@ -3,13 +3,17 @@ import { createHash } from 'node:crypto';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { Buffer } from 'node:buffer';
 import JSZip from 'jszip';
+import { PDFDocument } from 'pdf-lib';
+import { fillAmendmentPdf } from '../server/amendment-wording-pdf';
 import { fillTemplate } from '../server/document-templates';
 import { minorFromInput } from '../shared/money';
-import { type TemplateKind } from '../shared/document-workflow';
 
 const fields: Record<string, string> = {
   date: '11/10/2026',
   reference: 'BG-000001',
+  guaranteeNumber: 'BG-000001',
+  previousPrincipal: '1,200,000.35',
+  newPrincipal: '12,345,678.91',
   contractNumber: '2026-1001',
   principal: '1,200,000',
   principalCurrency: '1,200,000 ILS',
@@ -45,7 +49,7 @@ const fields: Record<string, string> = {
   contractAmountWords: 'חמישה מיליון',
 };
 describe('Supplied document templates', () => {
-  it.each(['fees', 'draft', 'request', 'assignment'] as TemplateKind[])(
+  it.each(['fees', 'draft', 'request', 'assignment'] as const)(
     'fills %s and preserves every non-body package part',
     async (kind) => {
       const bytes = await fillTemplate(kind, fields);
@@ -82,12 +86,25 @@ describe('Supplied document templates', () => {
       writeFileSync('tmp/templates/filled/' + kind + '.docx', bytes);
     },
   );
+  it.each(['amendment-extension', 'amendment-amount', 'amendment-both'] as const)(
+    'generates a single-page PDF with sample names and amounts for %s',
+    async (kind) => {
+      const { bytes } = await fillAmendmentPdf(kind, {
+        ...fields,
+        ownerName: 'חברת תשתיות וסלילה ארצית לפיתוח ואחזקת פרויקטים בע״מ (Bonuss A-12)',
+        beneficiaryName: 'הרשות המקומית לפיתוח תשתיות ושירותים קהילתיים / מרכז הפיתוח ABC',
+      });
+      expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1);
+      mkdirSync('tmp/templates/amendment-pdf', { recursive: true });
+      writeFileSync(`tmp/templates/amendment-pdf/${kind}.pdf`, bytes);
+    },
+  );
   it('escapes customer text and leaves brace expressions in the customer wording unchanged', async () => {
     const zip = await JSZip.loadAsync(
-      await fillTemplate('draft', { ...fields, wording: 'לקוח <בדיקה> & {{fee}}' }),
+      await fillTemplate('draft', { ...fields, wording: 'לקוח <בדיקה> $& {{fee}}' }),
     );
     const xml = await zip.file('word/document.xml')!.async('string');
-    expect(xml).toContain('לקוח &lt;בדיקה&gt; &amp; {{fee}}');
+    expect(xml).toContain('לקוח &lt;בדיקה&gt; $&amp; {{fee}}');
   });
   it('parses grouped monetary inputs exactly in agorot', () => {
     expect(minorFromInput('1,200,000.01')).toBe(120000001);

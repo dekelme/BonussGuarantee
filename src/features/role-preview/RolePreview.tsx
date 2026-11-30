@@ -1,3 +1,4 @@
+import { SearchableSelect } from '../../components/SearchableSelect';
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { roleLabels, type Role, type User } from '../../../shared/domain';
 import {
@@ -52,10 +53,11 @@ export function RolePreviewSettings() {
       </div>
       <label>
         תפקיד לתצוגה
-        <select
+        <SearchableSelect
+          label="תפקיד לתצוגה"
           value={preview.role ?? 'real-account'}
-          onChange={(event) =>
-            preview.change(isPreviewRole(event.target.value) ? event.target.value : undefined)
+          onValueChange={(selection) =>
+            preview.change(isPreviewRole(selection) ? selection : undefined)
           }
         >
           <option value="real-account">{roleLabels[preview.originalRole]} — תצוגה רגילה</option>
@@ -66,7 +68,7 @@ export function RolePreviewSettings() {
                 {roleLabels[role]}
               </option>
             ))}
-        </select>
+        </SearchableSelect>
       </label>
       <small>
         התצוגה נשמרת ברענון. חזרה לחשבון דרך הפס הירוק. מאשר מוצג ללא הרשאות חיתום ומשפט ייעודיות.

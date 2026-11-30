@@ -1,0 +1,15 @@
+{
+  "sourceSha256": "39c773a322b6252e23c657aa1a82eaee6528d8d41893181d491ee5f85acff50f",
+  "date": "תאריך: {{date}}",
+  "salutation": "לכבוד",
+  "recipient": "{{beneficiaryName}}",
+  "heading": "הנדון: שינוי פרטי ערבות מס' {{guaranteeNumber}}",
+  "body": "בהמשך לערבות מס' {{guaranteeNumber}}, שהונפקה על ידינו לטובתכם לבקשת {{ownerName}}, ח.פ. {{ownerRegistration}} (להלן: \"מבקש הערבות\"), הננו להודיע כי סכום הערבות יעודכן מסך של {{previousPrincipal}} ₪ לסך של {{newPrincipal}} ₪ ותוקף הערבות מוארך עד ליום {{endsOn}}.",
+  "conditions": "למעט האמור לעיל, כל יתר תנאי הערבות יוותרו על כנם ללא שינוי.",
+  "closing": [
+    "בכבוד רב,",
+    "א.ר.א.ב. בונוס בע\"מ",
+    "ח.פ 512056789",
+    "רישיון מתן אשראי מורחב 54622"
+  ]
+}

@@ -28,7 +28,7 @@ export function parseCbs(payload: unknown, code: string) {
   };
 }
 export async function syncSeries(db: D1Database, code: string) {
-  const url = `https://api.cbs.gov.il/index/data/price?id=${encodeURIComponent(code)}&format=json&download=false&last=24`;
+  const url = `https://api.cbs.gov.il/index/data/price?id=${encodeURIComponent(code)}&format=json&download=false&last=84`;
   try {
     const response = await fetch(url, {
       signal: AbortSignal.timeout(15000),

@@ -55,13 +55,23 @@ export async function getWorkflowChecklist(
         operator,
         'documents',
         'נדרשת חתימה תקפה לתנאים ולגרסת המסמך הנוכחיים',
+        kind === 'fees',
       );
   }
   const parsed = requestSchema.safeParse(g);
   const failures =
     facility && parsed.success
-      ? validateFacility(parsed.data, facility, g.status === 'draft' ? 0 : g.principalMinor).filter(
-          (check) => !check.pass,
+      ? validateFacility(
+          parsed.data,
+          facility,
+          g.status === 'draft' || g.capacityException === 'requested' ? 0 : g.principalMinor,
+        ).filter(
+          (check) =>
+            !check.pass &&
+            !(
+              check.id === 'capacity' &&
+              (g.capacityException === 'approved' || g.capacityException === 'requested')
+            ),
         )
       : [{ label: 'פרטי מסגרת או בקשה חסרים' }];
   add(
@@ -99,8 +109,17 @@ export async function getWorkflowChecklist(
     g.status === 'payment' || g.status === 'ready',
     'מאשר / מנהל',
     'action',
+    g.capacityException === 'requested' ? 'נדרש אישור מנהל מתועד לחריגה מהקפסיטי' : '',
   );
-  add('payment', 'תיעוד תשלום', g.status === 'ready', operator, 'action');
+  add(
+    'payment',
+    'תיעוד תשלום',
+    g.status === 'ready',
+    operator,
+    'action',
+    'ניתן להשלים גם אחרי ההנפקה',
+    true,
+  );
   add('wording', 'אישור נוסח להנפקה', !!issuance?.wordingApproved, 'מאשר / מנהל', 'issuance');
   add(
     'evidence',
@@ -113,6 +132,7 @@ export async function getWorkflowChecklist(
   );
   return {
     items,
-    readyToIssue: g.status === 'ready' && items.every((item) => item.done || item.optional),
+    readyToIssue:
+      ['payment', 'ready'].includes(g.status) && items.every((item) => item.done || item.optional),
   };
 }

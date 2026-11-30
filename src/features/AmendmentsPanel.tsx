@@ -1,5 +1,12 @@
+import { SearchableSelect } from '../components/SearchableSelect';
 import { useState, type FormEvent } from 'react';
-import { amendmentStatuses, earlyReturnPricing, type Amendment } from '../../shared/amendments';
+import {
+  amendmentStatuses,
+  amendmentWordingTemplate,
+  amendmentWordingTemplates,
+  earlyReturnPricing,
+  type Amendment,
+} from '../../shared/amendments';
 import { can, canReviewRecord, today, type Guarantee, type User } from '../../shared/domain';
 import { minorFromInput } from '../../shared/money';
 import { api, useApi } from '../lib/api';
@@ -25,7 +32,7 @@ export function AmendmentsPanel({
   const [selectedId, setSelectedId] = useQueryState('guarantee.change', list.data?.[0]?.id ?? '');
   const record = useApi<Amendment>(selectedId ? '/amendments/' + selectedId : null, revision);
   const [creating, setCreating] = useState(false),
-    [kind, setKind] = useState('amend'),
+    [kind, setKind] = useState('extension'),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [returnOn, setReturnOn] = useState(today),
@@ -34,6 +41,12 @@ export function AmendmentsPanel({
     [action, setAction] = useState('');
   const a = record.data?.requestId === g.id ? record.data : null,
     editable = can(user.role, 'write');
+  const wordingTemplate = a && !a.proposed.wording ? amendmentWordingTemplate(a) : null;
+  const canGenerateDraft =
+    a?.kind === 'amend' &&
+    ['draft', 'approval'].includes(a.status) &&
+    can(user.role, 'documents') &&
+    Boolean(wordingTemplate || a.proposed.wording);
   const own = a && (a.createdBy === user.id || can(user.role, 'sensitive'));
   const manager = a && can(user.role, 'sensitive') && canReviewRecord(user, a.createdBy);
   const pending = list.data?.some((x) => !terminal.includes(x.status));
@@ -58,11 +71,12 @@ export function AmendmentsPanel({
     await run(async () => {
       const result = await api<{ id: string }>('/guarantees/' + g.id + '/amendments', {
         version: g.version,
-        kind,
-        principalMinor:
-          kind === 'earlyReturn' ? g.principalMinor : minorFromInput(String(f.get('amount'))),
-        endsOn: kind === 'earlyReturn' ? g.endsOn : f.get('endsOn'),
-        releaseOn: kind === 'earlyReturn' ? g.releaseOn : f.get('releaseOn'),
+        kind: kind === 'earlyReturn' ? kind : 'amend',
+        principalMinor: ['earlyReturn', 'extension'].includes(kind)
+          ? g.principalMinor
+          : minorFromInput(String(f.get('amount'))),
+        endsOn: ['earlyReturn', 'amount'].includes(kind) ? g.endsOn : f.get('endsOn'),
+        releaseOn: ['earlyReturn', 'amount'].includes(kind) ? g.releaseOn : f.get('releaseOn'),
         wording: f.get('wording') ?? '',
         reason: f.get('reason'),
       });
@@ -127,16 +141,24 @@ export function AmendmentsPanel({
         <form className="record-form" onSubmit={create}>
           <div className="form-grid">
             <Field label="סוג בקשה">
-              <select value={kind} onChange={(e) => setKind(e.target.value)}>
-                <option value="amend">הארכה / שינוי סכום</option>
+              <SearchableSelect
+                label="סוג בקשה"
+                value={kind}
+                onValueChange={(selection) => setKind(selection)}
+              >
+                <option value="extension">הארכת תוקף</option>
+                <option value="amount">שינוי סכום</option>
+                <option value="both">שינוי תוקף וסכום</option>
                 <option value="earlyReturn">החזרה מוקדמת וביטול חבות</option>
-              </select>
+              </SearchableSelect>
             </Field>
-            {kind === 'amend' && (
+            {['amount', 'both'].includes(kind) && (
+              <Field label="קרן הערבות לאחר השינוי">
+                <MoneyInput name="amount" required defaultValue={g.principalMinor / 100} />
+              </Field>
+            )}
+            {['extension', 'both'].includes(kind) && (
               <>
-                <Field label="קרן הערבות לאחר השינוי">
-                  <MoneyInput name="amount" required defaultValue={g.principalMinor / 100} />
-                </Field>
                 <Field label="תוקף לאחר השינוי">
                   <input name="endsOn" type="date" required min={today()} defaultValue={g.endsOn} />
                 </Field>
@@ -146,16 +168,17 @@ export function AmendmentsPanel({
               </>
             )}
           </div>
-          {kind === 'amend' && (
-            <Field label="נוסח ההארכה / השינוי שהתקבל">
-              <textarea
-                name="wording"
-                rows={7}
-                maxLength={24000}
-                required
-                placeholder="נוסח הלקוח כפי שנבדק מול המקור"
-              />
-            </Field>
+          {kind !== 'earlyReturn' && (
+            <details>
+              <summary>הזנת נוסח חיצוני (אופציונלי)</summary>
+              <Field label="נוסח השינוי שהתקבל">
+                <textarea name="wording" rows={5} maxLength={24000} />
+              </Field>
+              <p className="form-note">
+                השאירו ריק להפקה מתבנית בונוס כשהיא מתאימה לבקשה. אפשר גם לצרף טיוטה קיימת לאחר
+                השמירה.
+              </p>
+            </details>
           )}
           {kind === 'earlyReturn' && (
             <p className="form-note">
@@ -262,9 +285,9 @@ export function AmendmentsPanel({
               </table>
             </div>
             <p>{a.proposed.reason}</p>
-            {a.kind === 'amend' && (
+            {a.kind === 'amend' && a.proposed.wording && (
               <details>
-                <summary>נוסח השינוי</summary>
+                <summary>נוסח חיצוני שנשמר בבקשה</summary>
                 <p className="amendment-wording">{a.proposed.wording}</p>
               </details>
             )}
@@ -288,15 +311,36 @@ export function AmendmentsPanel({
               <p className="form-note">מכתב ביטול נשמר בבקשה.</p>
             )}
             {a.returnOn && <p className="form-note">מועד סיום החבות: {date(a.returnOn)}</p>}
+            {a.kind === 'amend' && (
+              <p className="info-box">
+                להגשה לאישור מצרפים טופס בקשת שינוי חתום. להשלמת ההנפקה מצרפים נספח עמלות שינוי חתום
+                ומסמך שינוי סופי.
+                {!wordingTemplate && !a.proposed.wording && a.status === 'draft' && (
+                  <> אם נדרשת טיוטת נוסח, צרפו את הטיוטה שקיבלתם מהמנפיק.</>
+                )}
+              </p>
+            )}
+            {a.kind === 'amend' && a.approvedPricing && can(user.role, 'documents') && (
+              <a
+                className="button primary"
+                href={`/api/amendments/${encodeURIComponent(a.id)}/payment-notice`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                תדפיס נספח עמלות לשינוי
+              </a>
+            )}
             {editable && !terminal.includes(a.status) && (
               <div className="button-group amendment-actions">
-                {a.kind === 'amend' && ['draft', 'approval'].includes(a.status) && (
+                {canGenerateDraft && (
                   <button
                     className="button secondary"
                     disabled={busy}
                     onClick={() => generate('draft')}
                   >
-                    הפקת טיוטת שינוי
+                    {wordingTemplate
+                      ? `הפקת טיוטת ${amendmentWordingTemplates[wordingTemplate]} (PDF)`
+                      : 'הפקת טיוטה מנוסח חיצוני'}
                   </button>
                 )}
                 {a.kind === 'amend' && a.approvedPricing && (
@@ -341,14 +385,6 @@ export function AmendmentsPanel({
                     {(a.deltaMinor ?? 0) < 0 ? 'הסדרת יתרה להחזר' : 'תיעוד גבייה שבוצעה'}
                   </button>
                 )}
-                {a.kind === 'amend' &&
-                  ['payment', 'ready'].includes(a.status) &&
-                  (a.deltaMinor ?? 0) < 0 &&
-                  manager && (
-                    <button className="button secondary" onClick={() => setAction('verifyRefund')}>
-                      אימות / עדכון זכאות להחזר
-                    </button>
-                  )}
                 {a.status === 'ready' && (
                   <button className="button primary" onClick={() => setAction('apply')}>
                     {a.kind === 'amend' ? 'רישום השלמת השינוי' : 'השלמת ביטול ושחרור קפסיטי'}
@@ -479,8 +515,8 @@ export function AmendmentsPanel({
                     )}
                   </>
                 )}
-                {['approve', 'verifyRefund'].includes(action) && (
-                  <RefundEvidenceFields amendment={a} required={action === 'verifyRefund'} />
+                {action === 'approve' && a.kind === 'earlyReturn' && (
+                  <RefundEvidenceFields amendment={a} required={false} />
                 )}
                 {action === 'apply' && (
                   <p className="form-note">
@@ -493,14 +529,15 @@ export function AmendmentsPanel({
                 )}
                 {action === 'settle' && (a.deltaMinor ?? 0) < 0 && can(user.role, 'sensitive') && (
                   <Field label="אופן הסדרת ההחזר">
-                    <select
+                    <SearchableSelect
+                      label="אופן הסדרת ההחזר"
                       name="settlementKind"
                       value={leaveCredit ? 'credit' : 'cash'}
-                      onChange={(e) => setLeaveCredit(e.target.value === 'credit')}
+                      onValueChange={(selection) => setLeaveCredit(selection === 'credit')}
                     >
                       <option value="cash">החזר שבוצע</option>
                       <option value="credit">השארה ביתרת זכות ללקוח</option>
-                    </select>
+                    </SearchableSelect>
                   </Field>
                 )}
                 {action === 'reverse' && a.settlementKind !== 'credit' && (
@@ -547,7 +584,7 @@ export function AmendmentsPanel({
             <p className="form-note">
               {a.kind === 'earlyReturn'
                 ? 'אפשר לצרף מכתב ביטול מהמוטב. אם הערבות הפיזית הוחזרה, מזינים את האסמכתה בעת אישור המנהל.'
-                : 'טופס בקשת שינוי חתום נדרש להגשה. יש לצרף טיוטה ואישור נוסח חתום, ובהשלמה נספח עמלות חתום ושינוי סופי.'}
+                : 'טופס בקשת שינוי חתום נדרש להגשה. להשלמה יש לצרף נספח עמלות חתום ושינוי סופי.'}
             </p>
             <DocumentsPanel
               entityId={a.id}

@@ -5,7 +5,6 @@ import fees from './templates/fees.json';
 import draft from './templates/draft.json';
 import request from './templates/request.json';
 import assignment from './templates/assignment.json';
-
 const templates = { fees, draft, request, assignment };
 export const templateHash = (kind: TemplateKind) => templates[kind].sourceSha256;
 export const xmlEscape = (text: string) =>
@@ -47,7 +46,7 @@ export async function fillTemplate(kind: TemplateKind, fields: Record<string, st
     const p = xml.slice(start, end);
     const body = (fields.wording ?? '')
       .split(/\r?\n/)
-      .map((line) => p.replace('{{wording}}', xmlEscape(line)))
+      .map((line) => p.replace('{{wording}}', () => xmlEscape(line)))
       .join('');
     xml = xml.slice(0, start) + body + xml.slice(end);
   }

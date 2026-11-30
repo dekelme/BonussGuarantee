@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { SearchableSelect } from '../components/SearchableSelect';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   can,
   canReviewRecord,
@@ -63,6 +64,7 @@ export function ReviewPanel({
   onDocuments,
   facility,
   onFacility,
+  workflowTarget,
 }: {
   guarantee: Guarantee;
   user: User;
@@ -71,6 +73,7 @@ export function ReviewPanel({
   onDocuments: () => void;
   facility?: Facility;
   onFacility: () => void;
+  workflowTarget?: { id: string };
 }) {
   const reviewers = useApi<User[]>('/reviewers');
   const [selected, setSelected] = useState<Partial<Record<ReviewScope, string>>>(() =>
@@ -83,6 +86,11 @@ export function ReviewPanel({
   const [decision, setDecision] = useState<'approved' | 'returned'>('approved');
   const [comment, setComment] = useState('');
   const prePayment = ['draft', 'approval'].includes(g.status);
+  useEffect(() => {
+    if (workflowTarget?.id !== 'reviews' || !prePayment || state.returned || !state.current) return;
+    const task = state.tasks.find((t) => !t.decision && canDecideReview(user, t, g.createdBy));
+    if (task) setDecisionTask(task);
+  }, [workflowTarget, prePayment, state, user, g.createdBy]);
   const reopening =
     ['payment', 'ready'].includes(g.status) && ['manager', 'admin'].includes(user.role);
   const mayConfigure =
@@ -228,16 +236,22 @@ export function ReviewPanel({
         <p className="info-box">לא הוגדרו בדיקות נוספות לבקשה זו. מסלול האישור העסקי הקיים נשמר.</p>
       )}
       {decisionTask && (
-        <form className="entity-form" onSubmit={decide}>
+        <form
+          className="entity-form"
+          onSubmit={decide}
+          data-workflow-target="reviews"
+          tabIndex={-1}
+        >
           <h4>{reviewScopes[decisionTask.scope]}</h4>
           <Field label="החלטה">
-            <select
+            <SearchableSelect
+              label="החלטה"
               value={decision}
-              onChange={(e) => setDecision(e.target.value as typeof decision)}
+              onValueChange={(selection) => setDecision(selection as typeof decision)}
             >
               <option value="approved">אישור</option>
               <option value="returned">החזרה לתפעול להבהרות</option>
-            </select>
+            </SearchableSelect>
           </Field>
           <Field
             label={
@@ -280,9 +294,10 @@ export function ReviewPanel({
           <div className="form-grid">
             {Object.entries(reviewScopes).map(([scope, label]) => (
               <Field key={scope} label={label}>
-                <select
+                <SearchableSelect
+                  label={label}
                   value={selected[scope as ReviewScope] ?? ''}
-                  onChange={(e) => setSelected({ ...selected, [scope]: e.target.value })}
+                  onValueChange={(nextValue) => setSelected({ ...selected, [scope]: nextValue })}
                 >
                   <option value="">לא נדרש</option>
                   {reviewers.data
@@ -295,7 +310,7 @@ export function ReviewPanel({
                         {u.name}
                       </option>
                     ))}
-                </select>
+                </SearchableSelect>
               </Field>
             ))}
           </div>

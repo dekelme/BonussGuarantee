@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { SearchableSelect } from '../components/SearchableSelect';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useQueryState } from '../lib/query-state';
 import {
   Search,
@@ -15,6 +16,14 @@ import { useApi, api } from '../lib/api';
 import { date, money, requestNumber } from '../lib/format';
 import { Badge, ErrorBox, Loading, Progress, Empty } from '../components/ui';
 import { GuaranteeTable } from '../components/GuaranteeTable';
+
+const narrowLayout = '(max-width: 760px)';
+function subscribeToLayout(listener: () => void) {
+  const media = window.matchMedia(narrowLayout);
+  media.addEventListener('change', listener);
+  return () => media.removeEventListener('change', listener);
+}
+
 export function Guarantees({
   bootstrap,
   revision,
@@ -53,10 +62,15 @@ export function Guarantees({
     ...Object.keys(guaranteeTypes),
   ]);
   const [page, setPage] = useQueryState(`${queryPrefix}.page`, 1);
-  const [view, setView] = useQueryState<'list' | 'grid'>(`${queryPrefix}.view`, 'list', [
-    'list',
-    'grid',
-  ]);
+  const narrow = useSyncExternalStore(
+    subscribeToLayout,
+    () => window.matchMedia(narrowLayout).matches,
+  );
+  const [view, setView] = useQueryState<'list' | 'grid'>(
+    `${queryPrefix}.view`,
+    narrow ? 'grid' : 'list',
+    ['list', 'grid'],
+  );
   const [exporting, setExporting] = useState(false);
   const [exportFormat, setExportFormat] = useState('tracking');
   const [exportError, setExportError] = useState('');
@@ -110,7 +124,6 @@ export function Guarantees({
     <>
       <div className="page-heading">
         <div>
-          <div className="eyebrow">מרחב הערבויות</div>
           <h1>
             {issuedOnly
               ? 'ערבויות שהונפקו באמצעות פרונטר'
@@ -118,30 +131,30 @@ export function Guarantees({
                 ? 'בקשות בתהליך'
                 : 'כל הערבויות'}
           </h1>
-          <p>{pipeline ? 'כל בקשה, השלב שלה והפעולה הבאה.' : 'ניהול ומעקב לאורך כל חיי הערבות.'}</p>
+          {pipeline && <p>כל בקשה, השלב שלה והפעולה הבאה.</p>}
         </div>
         <div className="button-group">
-          {can(bootstrap.user.role, 'export') && (
-            <>
-              <select
-                aria-label="פורמט ייצוא Excel"
-                value={exportFormat}
-                onChange={(e) => setExportFormat(e.target.value)}
-              >
-                <option value="tracking">טבלת המעקב הקיימת</option>
-                <option value="system">נתוני המערכת</option>
-              </select>
-              <button className="button secondary" disabled={exporting} onClick={exportExcel}>
-                <Download size={17} />
-                {exporting ? 'מכין קובץ…' : 'ייצוא Excel'}
-              </button>
-            </>
-          )}
           {allowNew && onNew && can(bootstrap.user.role, 'write') && (
             <button className="button primary" onClick={onNew}>
               <Plus size={18} />
               בקשה חדשה
             </button>
+          )}
+          {can(bootstrap.user.role, 'export') && (
+            <>
+              <button className="button secondary" disabled={exporting} onClick={exportExcel}>
+                <Download size={17} />
+                {exporting ? 'מכין קובץ…' : 'ייצוא Excel'}
+              </button>
+              <SearchableSelect
+                label="פורמט ייצוא Excel"
+                value={exportFormat}
+                onValueChange={(selection) => setExportFormat(selection)}
+              >
+                <option value="tracking">טבלת המעקב הקיימת</option>
+                <option value="system">נתוני המערכת</option>
+              </SearchableSelect>
+            </>
           )}
         </div>
       </div>
@@ -160,11 +173,11 @@ export function Guarantees({
               }}
             />
           </label>
-          <select
-            aria-label="סינון סטטוס"
+          <SearchableSelect
+            label="סינון סטטוס"
             value={status}
-            onChange={(e) => {
-              setStatus(e.target.value);
+            onValueChange={(selection) => {
+              setStatus(selection);
               setPage(1);
             }}
           >
@@ -175,12 +188,13 @@ export function Guarantees({
                 {v}
               </option>
             ))}
-          </select>
-          <select
-            aria-label="סינון מסגרת"
+          </SearchableSelect>
+          <SearchableSelect
+            label="סינון מסגרת"
+
             value={facility}
-            onChange={(e) => {
-              setFacility(e.target.value);
+            onValueChange={(nextValue) => {
+              setFacility(nextValue);
               setPage(1);
             }}
           >
@@ -190,12 +204,12 @@ export function Guarantees({
                 {f.name}
               </option>
             ))}
-          </select>
-          <select
-            aria-label="סינון סוג"
+          </SearchableSelect>
+          <SearchableSelect
+            label="סינון סוג"
             value={type}
-            onChange={(e) => {
-              setType(e.target.value);
+            onValueChange={(selection) => {
+              setType(selection);
               setPage(1);
             }}
           >
@@ -205,13 +219,18 @@ export function Guarantees({
                 {v}
               </option>
             ))}
-          </select>
-          <button className="button secondary" onClick={() => setAdvanced(!advanced)}>
+          </SearchableSelect>
+          <button
+            className="button secondary"
+            aria-expanded={advanced}
+            onClick={() => setAdvanced(!advanced)}
+          >
             סינון מתקדם
           </button>
           <div className="segmented">
             <button
               aria-label="תצוגת רשימה"
+              aria-pressed={view === 'list'}
               className={view === 'list' ? 'selected' : ''}
               onClick={() => setView('list')}
             >
@@ -219,6 +238,7 @@ export function Guarantees({
             </button>
             <button
               aria-label="תצוגת כרטיסים"
+              aria-pressed={view === 'grid'}
               className={view === 'grid' ? 'selected' : ''}
               onClick={() => setView('grid')}
             >
@@ -230,7 +250,11 @@ export function Guarantees({
           <div className="advanced-filters form-grid">
             {(
               [
-                ['companyId', 'חברה', bootstrap.companies.map((c) => [c.id, c.name])],
+                [
+                  'companyId',
+                  'חברה',
+                  bootstrap.companies.map((c) => [c.id, c.name, c.registration]),
+                ],
                 [
                   'groupName',
                   'קבוצה',
@@ -241,7 +265,11 @@ export function Guarantees({
                   'ענף',
                   [...new Set(bootstrap.companies.map((c) => c.industry))].map((x) => [x, x]),
                 ],
-                ['beneficiaryId', 'מוטב', bootstrap.beneficiaries.map((b) => [b.id, b.name])],
+                [
+                  'beneficiaryId',
+                  'מוטב',
+                  bootstrap.beneficiaries.map((b) => [b.id, b.name, b.registration]),
+                ],
                 [
                   'beneficiaryKind',
                   'סוג מוטב',
@@ -257,14 +285,18 @@ export function Guarantees({
             ).map(([key, label, options]) => (
               <label key={key}>
                 {label}
-                <select value={filters[key] ?? ''} onChange={(e) => filter(key, e.target.value)}>
+                <SearchableSelect
+                  label={label}
+                  value={filters[key] ?? ''}
+                  onValueChange={(nextValue) => filter(key, nextValue)}
+                >
                   <option value="">הכל</option>
-                  {options.map(([v, l]) => (
-                    <option key={v} value={v}>
+                  {options.map(([v, l, keywords]) => (
+                    <option key={v} value={v} data-search={keywords}>
                       {l}
                     </option>
                   ))}
-                </select>
+                </SearchableSelect>
               </label>
             ))}
             {[
@@ -310,6 +342,9 @@ export function Guarantees({
                 <button className="guarantee-card" key={g.id} onClick={() => onSelect(g.id)}>
                   <div className="card-top">
                     <span>{g.number ?? `בקשה ${requestNumber(g.id)}`}</span>
+                    {!!g.paymentDeferred && (
+                      <small className="payment-warning">טרם תועד תשלום</small>
+                    )}
                     <Badge status={g.status} />
                   </div>
                   <h3>{g.companyName}</h3>
@@ -317,6 +352,11 @@ export function Guarantees({
                     {guaranteeTypes[g.type]} · {g.beneficiaryName}
                   </p>
                   <strong className="card-amount">{money(g.principalMinor)}</strong>
+                  {g.indexedMinor !== g.principalMinor && (
+                    <p className="card-indexed">
+                      משוערך <bdi>{money(g.indexedMinor)}</bdi>
+                    </p>
+                  )}
                   <div className="card-date">
                     בתוקף עד {date(g.endsOn)}
                     <ArrowUpLeft size={18} />

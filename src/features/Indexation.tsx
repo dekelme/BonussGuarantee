@@ -1,3 +1,4 @@
+import { SearchableSelect } from '../components/SearchableSelect';
 import { NumberInput } from '../components/NumberInput';
 import { useEffect, useState, type FormEvent } from 'react';
 import { can, type User, type Guarantee } from '../../shared/domain';
@@ -66,11 +67,12 @@ export function IndexBasePicker({
     <div className="index-base-picker">
       <label>
         סוג המדד{' '}
-        <select
+        <SearchableSelect
+          label="סוג המדד"
           value={series}
           required={!allowUnlinked}
-          onChange={(e) => {
-            select({ series: e.target.value, year: '' });
+          onValueChange={(selection) => {
+            select({ series: selection, year: '' });
             onChange(null);
           }}
         >
@@ -80,16 +82,17 @@ export function IndexBasePicker({
               {item.name}
             </option>
           ))}
-        </select>
+        </SearchableSelect>
       </label>
       {series && (
         <label>
           שנת מדד הבסיס{' '}
-          <select
+          <SearchableSelect
+            label="שנת מדד הבסיס"
             required
             value={year}
-            onChange={(e) => {
-              select({ series, year: e.target.value });
+            onValueChange={(selection) => {
+              select({ series, year: selection });
               onChange(null);
             }}
           >
@@ -97,13 +100,18 @@ export function IndexBasePicker({
             {years.map((item) => (
               <option key={item}>{item}</option>
             ))}
-          </select>
+          </SearchableSelect>
         </label>
       )}
       {series && year && (
         <label>
           חודש וערך בסיס{' '}
-          <select required value={value ?? ''} onChange={(e) => onChange(e.target.value || null)}>
+          <SearchableSelect
+            label="חודש וערך בסיס"
+            required
+            value={value ?? ''}
+            onValueChange={(selection) => onChange(selection || null)}
+          >
             <option value="">בחירת חודש</option>
             {values
               .filter((item) => item.period.startsWith(year + '-'))
@@ -112,7 +120,7 @@ export function IndexBasePicker({
                   {item.period.slice(5)} · {item.value} · בסיס {item.base}
                 </option>
               ))}
-          </select>
+          </SearchableSelect>
         </label>
       )}
     </div>
@@ -192,8 +200,8 @@ export function Indices({ user }: { user: User }) {
             </div>
           </section>
           <p className="form-note">
-            סנכרון יומי ב־17:00 UTC שומר 24 פרסומים אחרונים מכל סדרה. ערכים קודמים אינם נמחקים.
-            שינוי בסיס סדרה עוצר את השערוך עד לבירור מקדם הקישור.
+            סנכרון יומי ב־17:00 UTC שומר עד 84 פרסומים אחרונים מכל סדרה. ערכים קודמים נשמרים. שינוי
+            בסיס סדרה עוצר את השערוך עד לבירור מקדם הקישור.
           </p>
           <h2 className="form-section-title">יומן סנכרון</h2>
           <div className="table-scroll" role="region" aria-label="יומן סנכרון מדדים" tabIndex={0}>

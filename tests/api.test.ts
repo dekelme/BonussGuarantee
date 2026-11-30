@@ -9,6 +9,7 @@ import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { today } from '../shared/domain';
 import { issuanceAlerts } from '../server/issuance';
 import JSZip from 'jszip';
+import { decodePDFRawStream, PDFArray, PDFDocument, PDFHexString, PDFRawStream } from 'pdf-lib';
 import { emptyDocumentData, DOCX_MIME } from '../shared/document-workflow';
 let db: DatabaseSync, env: Env;
 const testPassword = 'Testing-only-5824';
@@ -324,6 +325,183 @@ async function amendmentFinalDocuments(id: string, operator: string) {
   await amendmentDocument(id, 'שינוי סופי', operator);
 }
 describe('Authenticated application integration', () => {
+  it('retains the approved underwriting and initial signature when the agreement reference is added after signing fees', async () => {
+    db.exec("UPDATE users SET canUnderwrite=1 WHERE id='approver'");
+    const operator = await login('operator'),
+      approver = await login('approver');
+    const created = await request('/guarantees', input, operator);
+    const { id } = (await created.json()) as { id: string };
+    const path = '/guarantees/' + id;
+    const sent = await request(
+      path + '/reviews',
+      {
+        version: 1,
+        reason: 'Independent business review',
+        tasks: [{ scope: 'underwriting', assigneeId: 'approver' }],
+      },
+      operator,
+    );
+    expect(sent.status, await sent.clone().text()).toBe(201);
+    const task = db.prepare("SELECT id FROM review_tasks WHERE scope='underwriting'").get()?.id;
+    expect(
+      (
+        await request(
+          path + '/reviews/' + task,
+          { decision: 'approved', reason: 'Approved by underwriter' },
+          approver,
+        )
+      ).status,
+    ).toBe(200);
+    const revision = Number(db.prepare('SELECT version FROM requests WHERE id=?').get(id)?.version);
+    const fees = await request(
+      path + '/received-signed-document',
+      { version: revision, kind: 'fees', receipt: input.application },
+      operator,
+    );
+    expect(fees.status, await fees.clone().text()).toBe(201);
+    expect(
+      db
+        .prepare("SELECT kind FROM current_customer_signatures WHERE requestId=? AND kind='fees'")
+        .get(id),
+    ).toEqual({ kind: 'fees' });
+    const currentVersion = Number(
+      db.prepare('SELECT version FROM requests WHERE id=?').get(id)?.version,
+    );
+    expect(
+      (
+        await request(
+          path + '/document-data',
+          {
+            version: 0,
+            requestVersion: currentVersion,
+            data: { ...emptyDocumentData(), agreementReference: 'AGREEMENT-REF' },
+            reason: 'Added the agreement reference',
+          },
+          operator,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      db.prepare('SELECT current,ready FROM workflow_review_readiness WHERE requestId=?').get(id),
+    ).toEqual({ current: 1, ready: 1 });
+    expect(
+      db
+        .prepare(
+          "SELECT COUNT(*) n FROM current_customer_signatures WHERE requestId=? AND kind='request'",
+        )
+        .get(id)?.n,
+    ).toBe(1);
+    expect(
+      db.prepare("SELECT kind FROM customer_signatures WHERE requestId=? AND kind='fees'").get(id),
+    ).toEqual({ kind: 'fees' });
+  });
+  it('restricts payment-transfer settings to the configured identity', async () => {
+    const admin = await login('admin');
+    expect((await request('/payment-transfer', undefined, admin)).status).toBe(403);
+    db.exec("UPDATE users SET email='noam@bonuss.co.il' WHERE id='manager'");
+    const loginResponse = await request('/auth/login', {
+      email: 'noam@bonuss.co.il',
+      password: testPassword,
+    });
+    expect(loginResponse.status).toBe(200);
+    const noam = loginResponse.headers.get('set-cookie')!.split(';')[0];
+    const stored = await request('/payment-transfer', undefined, noam);
+    expect(stored.status).toBe(200);
+    const details = (await stored.json()) as object;
+    expect(
+      (
+        await request(
+          '/payment-transfer',
+          { ...details, iban: 'IL-invalid', reason: 'Testing invalid value' },
+          noam,
+        )
+      ).status,
+    ).toBe(422);
+    const saved = await request(
+      '/payment-transfer',
+      { ...details, holder: 'Account Holder', reason: 'Approved update' },
+      noam,
+    );
+    expect(saved.status, await saved.clone().text()).toBe(200);
+    expect(await (await request('/payment-transfer', undefined, noam)).json()).toMatchObject({
+      holder: 'Account Holder',
+      version: 1,
+    });
+  });
+  it('keeps a capacity exception unreserved until a manager approves it with a reference', async () => {
+    const operator = await login('operator'),
+      manager = await login('manager'),
+      approver = await login('approver');
+    expect(
+      (await request('/guarantees', { ...input, principalMinor: 950000 }, operator)).status,
+    ).toBe(201);
+    expect((await request('/guarantees', input, operator)).status).toBe(422);
+    const response = await request(
+      '/guarantees',
+      { ...input, capacityExceptionAcknowledged: true },
+      operator,
+    );
+    expect(response.status, await response.clone().text()).toBe(201);
+    const { id } = (await response.json()) as { id: string };
+    const balance = () =>
+      db.prepare("SELECT reservedMinor FROM facility_balances WHERE id='f'").get()?.reservedMinor;
+    expect(balance()).toBe(950000);
+    const path = `/guarantees/${id}/actions`,
+      payload = { action: 'approve', version: 1, reason: 'Approved capacity exception' };
+    expect((await request(path, { ...payload, reference: 'LIMIT-1' }, approver)).status).toBe(403);
+    expect((await request(path, payload, manager)).status).toBe(422);
+    const approved = await request(path, { ...payload, reference: 'LIMIT-1' }, manager);
+    expect(approved.status, await approved.clone().text()).toBe(200);
+    expect(balance()).toBe(950000 + input.principalMinor);
+  });
+  it('issues with deferred payment, preserves the reserved number, and records payment and signed fees after issuance', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver');
+    const created = await request('/guarantees', input, operator);
+    const { id } = (await created.json()) as { id: string };
+    const path = `/guarantees/${id}`;
+    expect(
+      (
+        await request(
+          path + '/actions',
+          { action: 'approve', version: 1, reason: 'Approved' },
+          approver,
+        )
+      ).status,
+    ).toBe(200);
+    const { doc } = await prepareIssuanceApproval(id, operator, approver);
+    await doc('נספח עמלות');
+    const reserved = await request(path + '/reserve-number', { version: 2 }, operator);
+    expect(reserved.status, await reserved.clone().text()).toBe(200);
+    const { number } = (await reserved.json()) as { number: string };
+    const issue = { action: 'issue', version: 2, reason: 'Issued before payment' };
+    expect((await request(path + '/actions', issue, operator)).status).toBe(422);
+    const issued = await request(path + '/actions', { ...issue, deferPayment: true }, operator);
+    expect(issued.status, await issued.clone().text()).toBe(200);
+    expect(db.prepare('SELECT number FROM guarantees WHERE requestId=?').get(id)?.number).toBe(
+      number,
+    );
+    expect(
+      db.prepare('SELECT paymentDeferred FROM requests WHERE id=?').get(id)?.paymentDeferred,
+    ).toBe(1);
+    const receipt = await request(
+      path + '/received-signed-document',
+      { version: 3, kind: 'fees', receipt: input.application },
+      operator,
+    );
+    expect(receipt.status, await receipt.clone().text()).toBe(201);
+    const pay = {
+      action: 'payment',
+      version: 3,
+      reason: 'Received after issuance',
+      reference: 'PAY-1',
+    };
+    expect((await request(path + '/actions', pay, operator)).status).toBe(200);
+    expect(db.prepare('SELECT paymentDeferred,status FROM requests WHERE id=?').get(id)).toEqual({
+      paymentDeferred: 0,
+      status: 'active',
+    });
+  }, 20000);
   it('stores weighted indexation at submission and restricts a fee override to a manager', async () => {
     const operator = await login('operator');
     const manager = await login('manager');
@@ -588,6 +766,122 @@ describe('Authenticated application integration', () => {
       db.prepare('UPDATE guarantee_amendments SET paidBeforeMinor=0 WHERE id=?').run(a.id),
     ).toThrow('IMMUTABLE_AUDIT');
   });
+  it.each([
+    { template: 'amendment-extension', extend: true, changeAmount: false, heading: 'הארכת ערבות' },
+    {
+      template: 'amendment-amount',
+      extend: false,
+      changeAmount: true,
+      heading: 'שינוי סכום ערבות',
+    },
+    { template: 'amendment-both', extend: true, changeAmount: true, heading: 'שינוי פרטי ערבות' },
+  ] as const)(
+    'generates and saves $template from the requested changes',
+    async ({ template, extend, changeAmount, heading }) => {
+      const operator = await login('operator'),
+        approver = await login('approver');
+      const requestId = await issuedFixture(operator, approver);
+      const g = db
+        .prepare(
+          'SELECT r.*,g.number FROM requests r JOIN guarantees g ON g.requestId=r.id WHERE r.id=?',
+        )
+        .get(requestId)!;
+      const newEnd = new Date(Date.parse(String(g.endsOn)) + 90 * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+      const proposed = await request(
+        `/guarantees/${requestId}/amendments`,
+        {
+          version: g.version,
+          kind: 'amend',
+          principalMinor: changeAmount ? 245025 : g.principalMinor,
+          endsOn: extend ? newEnd : g.endsOn,
+          releaseOn: extend ? newEnd : g.releaseOn,
+          wording: '',
+          reason: 'Signed change request',
+        },
+        operator,
+      );
+      expect(proposed.status, await proposed.clone().text()).toBe(201);
+      const { id } = (await proposed.json()) as { id: string };
+      const path = `/amendments/${id}/generate-document`;
+      const payload = { version: 1, kind: 'draft' };
+      expect((await request(path, payload, await login('viewer'))).status).toBe(403);
+      expect((await request(path, { ...payload, version: 2 }, operator)).status).toBe(409);
+      const generated = await request(path, payload, operator);
+      expect(generated.status, await generated.clone().text()).toBe(201);
+      const file = db
+        .prepare(
+          'SELECT f.* FROM document_files f JOIN documents d ON d.id=f.documentId WHERE d.entityId=?',
+        )
+        .get(id)!;
+      expect(file.templateKind).toBe('draft');
+      const source = JSON.parse(readFileSync(`server/templates/${template}.json`, 'utf8'));
+      expect(file.templateHash).toBe(source.sourceSha256);
+      expect(file.mime).toBe('application/pdf');
+      expect(JSON.parse(String(file.snapshotJson)).template).toBe(template);
+      const download = await request(`/documents/${file.documentId}/file`, undefined, operator);
+      expect(download.status).toBe(200);
+      expect(download.headers.get('Content-Type')).toBe('application/pdf');
+      expect(download.headers.get('Content-Disposition')).toMatch(/\.pdf$/);
+      const pdf = await PDFDocument.load(await download.arrayBuffer());
+      expect(pdf.getPageCount()).toBe(1);
+      const streams = pdf.getPage(0).node.Contents() as PDFArray;
+      const operators = streams
+        .asArray()
+        .map((ref) => {
+          const stream = pdf.context.lookup(ref);
+          if (!(stream instanceof PDFRawStream)) throw new Error('Expected a PDF content stream');
+          return Buffer.from(decodePDFRawStream(stream).decode()).toString();
+        })
+        .join('\n');
+      const content = [...operators.matchAll(/\/ActualText <([0-9A-F]+)>/g)]
+        .map((match) => PDFHexString.of(match[1]).decodeText())
+        .join(' ');
+      expect(content).toContain(heading);
+      expect(content).toContain('Beneficiary');
+      expect(content).toContain('לבקשת Company, ח.פ. 123456789');
+      expect(content.split(String(g.number))).toHaveLength(3);
+      expect(
+        content.includes('תוקף הערבות מוארך עד ליום ' + newEnd.split('-').reverse().join('/')),
+      ).toBe(extend);
+      expect(content.includes('סכום הערבות יעודכן מסך של 1,000 ₪ לסך של 2,450.25')).toBe(
+        changeAmount,
+      );
+      expect(content).not.toMatch(/\{\{|_{4,}/);
+    },
+  );
+  it('keeps Bonuss wording out of drafts for guarantees with an external issuer', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver');
+    const requestId = await issuedFixture(operator, approver);
+    db.prepare("UPDATE requests SET externalNumber='BANK-001' WHERE id=?").run(requestId);
+    const g = db.prepare('SELECT * FROM requests WHERE id=?').get(requestId)!;
+    const proposed = await request(
+      `/guarantees/${requestId}/amendments`,
+      {
+        version: g.version,
+        kind: 'amend',
+        principalMinor: 200000,
+        endsOn: g.endsOn,
+        releaseOn: g.releaseOn,
+        wording: '',
+        reason: 'External amendment requested',
+      },
+      operator,
+    );
+    expect(proposed.status, await proposed.clone().text()).toBe(201);
+    const { id } = (await proposed.json()) as { id: string };
+    const generated = await request(
+      `/amendments/${id}/generate-document`,
+      { version: 1, kind: 'draft' },
+      operator,
+    );
+    expect(generated.status).toBe(422);
+    expect(
+      db.prepare("SELECT 1 FROM documents WHERE entityType='amendment' AND entityId=?").get(id),
+    ).toBeUndefined();
+  });
   it('computes and records a refund from manager-approved amounts without releasing capacity before final amendment', async () => {
     const operator = await login('operator'),
       approver = await login('approver'),
@@ -597,23 +891,14 @@ describe('Authenticated application integration', () => {
         String(db.prepare('SELECT pricing FROM requests WHERE id=?').get(id)?.pricing),
       ),
       a = await startAmendment(id, operator, 50000);
-    await amendmentApprovalDocuments(a.id, operator);
+    await amendmentDocument(a.id, 'טופס בקשת שינוי חתום', operator);
     expect((await amendmentAction(a.id, 'submit', operator)).status).toBe(200);
-    const refundTerms = {
-      feeMinor: p.feeMinor - 100,
-      additionalDocumentFeeMinor: 0,
-      minimumFeeMinor: 100,
-      paidBeforeMinor: p.totalMinor,
-      physicalReturned: true,
-      physicalReturnedOn: today(),
-      physicalReturnReference: 'PHYSICAL-RETURN',
-    };
-    expect((await amendmentAction(a.id, 'approve', manager, refundTerms)).status).toBe(422);
-    await amendmentDocument(a.id, 'מכתב ביטול מהמוטב', operator);
-    expect(
-      (await amendmentAction(a.id, 'approve', manager, { ...refundTerms, physicalReturned: false }))
-        .status,
-    ).toBe(422);
+    expect(await (await request('/reviews/pending-amendments', undefined, manager)).json()).toEqual(
+      [expect.objectContaining({ id: a.id, requestId: id })],
+    );
+    expect(await (await request('/reviews/counts', undefined, manager)).json()).toEqual({
+      total: 1,
+    });
     expect(
       (
         await amendmentAction(a.id, 'approve', manager, {
@@ -621,25 +906,21 @@ describe('Authenticated application integration', () => {
           additionalDocumentFeeMinor: 0,
           minimumFeeMinor: 100,
           paidBeforeMinor: p.totalMinor,
-          physicalReturned: true,
-          physicalReturnedOn: today(),
-          physicalReturnReference: 'PHYSICAL-RETURN',
         })
       ).status,
     ).toBe(200);
     expect(
       db.prepare('SELECT deltaMinor,status FROM guarantee_amendments WHERE id=?').get(a.id),
     ).toEqual({ deltaMinor: -118, status: 'payment' });
+    const notice = await request(`/amendments/${a.id}/payment-notice`, undefined, operator);
+    expect(notice.status).toBe(200);
+    expect(await notice.text()).toContain('סכום ששולם לפני השינוי');
     expect(
       db.prepare('SELECT activeMinor FROM facility_balances WHERE id=?').get('f')?.activeMinor,
     ).toBe(100000);
     expect((await amendmentAction(a.id, 'settle', operator, { verified: false })).status).toBe(422);
     expect((await amendmentAction(a.id, 'settle', operator)).status).toBe(200);
     await amendmentFinalDocuments(a.id, operator);
-    await amendmentDocument(a.id, 'מכתב ביטול מהמוטב', operator, 2);
-    expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(422);
-    expect((await amendmentAction(a.id, 'verifyRefund', operator, refundTerms)).status).toBe(403);
-    expect((await amendmentAction(a.id, 'verifyRefund', manager, refundTerms)).status).toBe(200);
     expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(200);
     expect(
       db.prepare('SELECT activeMinor FROM facility_balances WHERE id=?').get('f')?.activeMinor,
@@ -801,7 +1082,7 @@ describe('Authenticated application integration', () => {
       ).status,
     ).toBe(200);
     await amendmentFinalDocuments(a.id, operator);
-    await amendmentDocument(a.id, 'אישור נוסח שינוי חתום', operator, 2);
+    await amendmentDocument(a.id, 'טופס בקשת שינוי חתום', operator, 2);
     expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(422);
     db.prepare('UPDATE requests SET version=version+1 WHERE id=?').run(id);
     expect((await amendmentAction(a.id, 'apply', operator)).status).toBe(409);
@@ -1053,7 +1334,11 @@ describe('Authenticated application integration', () => {
         ?.wordingApproved,
     ).toBe(1);
     expect(
-      db.prepare('SELECT COUNT(*) n FROM current_customer_signatures WHERE requestId=?').get(id)?.n,
+      db
+        .prepare(
+          "SELECT COUNT(*) n FROM current_customer_signatures WHERE requestId=? AND kind='draft'",
+        )
+        .get(id)?.n,
     ).toBe(1);
     expect(
       (
@@ -1074,7 +1359,11 @@ describe('Authenticated application integration', () => {
         ?.wordingApproved,
     ).toBe(0);
     expect(
-      db.prepare('SELECT COUNT(*) n FROM current_customer_signatures WHERE requestId=?').get(id)?.n,
+      db
+        .prepare(
+          "SELECT COUNT(*) n FROM current_customer_signatures WHERE requestId=? AND kind='draft'",
+        )
+        .get(id)?.n,
     ).toBe(0);
     const freshCopy = (await (
       await request(
@@ -1227,25 +1516,30 @@ describe('Authenticated application integration', () => {
         );
         expect(proof.status).toBe(201);
       } else {
-        const sourceId = await doc('נספח עמלות');
-        expect((await action('issue', 3, operator)).status).toBe(422);
-        expect(() => db.prepare("UPDATE requests SET status='active' WHERE id=?").run(id)).toThrow(
-          'CUSTOMER_DOCUMENTS_REQUIRED',
-        );
-        const documentId = await doc('נספח עמלות חתום');
-        const signature = await request(
-          `/guarantees/${id}/customer-signature`,
-          {
-            ...input.application,
-            kind: 'fees',
-            version: 3,
-            sourceId,
-            documentId,
-            reason: 'Verified updated fee annex',
-          },
+        await doc('נספח עמלות');
+        expect(
+          db
+            .prepare(
+              "SELECT COUNT(*) n FROM current_customer_signatures WHERE requestId=? AND kind='fees'",
+            )
+            .get(id)?.n,
+        ).toBe(0);
+        const reservation = await request(
+          `/guarantees/${id}/reserve-number`,
+          { version: 3 },
           operator,
         );
-        expect(signature.status).toBe(201);
+        expect(reservation.status, await reservation.clone().text()).toBe(200);
+        const reserved = (await reservation.json()) as { number: string };
+        expect(reserved.number).toMatch(/^BG-/);
+        expect(
+          db.prepare('SELECT number FROM guarantees WHERE requestId=?').get(id),
+        ).toBeUndefined();
+        expect(
+          await (
+            await request(`/guarantees/${id}/reserve-number`, { version: 3 }, operator)
+          ).json(),
+        ).toEqual(reserved);
       }
       expect((await action('issue', 3, operator)).status).toBe(200);
       expect(db.prepare('SELECT status FROM requests WHERE id=?').get(id)?.status).toBe('active');

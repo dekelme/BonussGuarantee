@@ -1,3 +1,4 @@
+import { SearchableSelect } from '../components/SearchableSelect';
 import { NumberInput } from '../components/NumberInput';
 import { ResourceReference } from '../components/ResourceReference';
 import { facilityStatuses, effectiveFacilityStatus } from '../../shared/facility-status';
@@ -46,6 +47,7 @@ interface Approval {
 interface Detail {
   analytics: Portfolio;
   facility: Facility;
+  agentEligibility?: { name: string; startsOn: string; endsOn: string } | null;
   collateral: Collateral[];
   approvals: Approval[];
   documents: DocumentLink[];
@@ -158,6 +160,16 @@ export function FacilityDetail({
                           ['תחילת המסגרת', date(f.startsOn ?? '')],
                           ['תוקף', date(f.expiresOn)],
                           ['סטטוס', facilityStatuses[effectiveFacilityStatus(f)]],
+                          ...(f.claimHold ? [['הנפקות', 'מוקפאות עקב חילוט פתוח']] : []),
+                          ...(data?.agentEligibility
+                            ? [
+                                ['סוכן משויך', data.agentEligibility.name],
+                                [
+                                  'זכאות לעמלות',
+                                  `${date(data.agentEligibility.startsOn)} – ${date(data.agentEligibility.endsOn)}`,
+                                ],
+                              ]
+                            : []),
                         ].map(([k, v]) => (
                           <div key={k}>
                             <dt>{k}</dt>
@@ -435,22 +447,27 @@ function FacilityEditor({
           <input name="name" defaultValue={f.name} required />
         </Field>
         <Field label="לווה ראשי">
-          <select name="companyId" value={primaryId} onChange={(e) => setPrimaryId(e.target.value)}>
+          <SearchableSelect
+            label="חברה ראשית"
+            name="companyId"
+            value={primaryId}
+            onValueChange={(nextValue) => setPrimaryId(nextValue)}
+          >
             {bootstrap.companies.map((c) => (
-              <option key={c.id} value={c.id}>
+              <option key={c.id} value={c.id} data-search={c.registration}>
                 {c.name}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </Field>
         <Field label="סטטוס">
-          <select name="status" defaultValue={f.status}>
+          <SearchableSelect label="סטטוס" name="status" defaultValue={f.status}>
             {Object.entries(facilityStatuses).map(([v, l]) => (
               <option key={v} value={v}>
                 {l}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </Field>
         <Field label="תחילת המסגרת">
           <input type="date" name="startsOn" defaultValue={f.startsOn ?? ''} />

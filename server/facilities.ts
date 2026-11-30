@@ -29,7 +29,28 @@ const updateSchema = facilitySchema.safeExtend({
 facilities.post('/', async (c) => {
   const u = c.get('user');
   requirePermission(u, 'write');
-  const x = { ...facilitySchema.parse(await c.req.json()), vatBps: await getVatBps(c.env.DB) };
+  const x = {
+    ...facilitySchema
+      .safeExtend({
+        agentEligibility: z
+          .object({
+            agentId: z.string().min(1),
+            startsOn: z.iso.date(),
+            endsOn: z.iso.date(),
+          })
+          .refine((a) => a.startsOn <= a.endsOn, 'סיום הזכאות חייב להיות אחרי תחילתה')
+          .optional(),
+      })
+      .parse(await c.req.json()),
+    vatBps: await getVatBps(c.env.DB),
+  };
+  if (
+    x.agentEligibility &&
+    !(await c.env.DB.prepare('SELECT id FROM agents WHERE id=? AND active=1')
+      .bind(x.agentEligibility.agentId)
+      .first())
+  )
+    deny('יש לבחור סוכן פעיל', 422);
   const startsOn = x.startsOn ?? today();
   const backdated = startsOn < today();
   if (backdated && x.startApprovalReason.trim().length < 3)
@@ -66,6 +87,18 @@ facilities.post('/', async (c) => {
         companyId,
       ),
     ),
+    ...(x.agentEligibility
+      ? [
+          c.env.DB.prepare(
+            'INSERT INTO facility_agent_eligibility(facilityId,agentId,startsOn,endsOn) VALUES(?,?,?,?)',
+          ).bind(
+            id,
+            x.agentEligibility.agentId,
+            x.agentEligibility.startsOn,
+            x.agentEligibility.endsOn,
+          ),
+        ]
+      : []),
     eventStatement(c.env.DB, {
       entityType: 'facility',
       entityId: id,
@@ -109,21 +142,32 @@ facilities.get('/:id', async (c) => {
   const id = c.req.param('id'),
     facility = await getFacility(c.env.DB, id);
   if (!facility) throw new HTTPException(404, { message: 'מסגרת לא נמצאה' });
-  const [collateral, approvals, documents, events, guarantees] = await Promise.all([
-    c.env.DB.prepare('SELECT * FROM facility_collateral WHERE facilityId=? ORDER BY createdAt DESC')
-      .bind(id)
-      .all(),
-    c.env.DB.prepare('SELECT * FROM facility_approvals WHERE facilityId=? ORDER BY createdAt DESC')
-      .bind(id)
-      .all(),
-    getDocuments(c.env.DB, 'facility', id),
-    getEvents(c.env.DB, id),
-    c.env.DB.prepare(guaranteeSelect + ' WHERE r.facilityId=? ORDER BY r.createdAt DESC,r.id')
-      .bind(id)
-      .all<Parameters<typeof mapGuarantee>[0]>(),
-  ]);
+  const [collateral, approvals, documents, events, guarantees, agentEligibility] =
+    await Promise.all([
+      c.env.DB.prepare(
+        'SELECT * FROM facility_collateral WHERE facilityId=? ORDER BY createdAt DESC',
+      )
+        .bind(id)
+        .all(),
+      c.env.DB.prepare(
+        'SELECT * FROM facility_approvals WHERE facilityId=? ORDER BY createdAt DESC',
+      )
+        .bind(id)
+        .all(),
+      getDocuments(c.env.DB, 'facility', id),
+      getEvents(c.env.DB, id),
+      c.env.DB.prepare(guaranteeSelect + ' WHERE r.facilityId=? ORDER BY r.createdAt DESC,r.id')
+        .bind(id)
+        .all<Parameters<typeof mapGuarantee>[0]>(),
+      c.env.DB.prepare(
+        'SELECT e.*,a.name FROM facility_agent_eligibility e JOIN agents a ON a.id=e.agentId WHERE facilityId=?',
+      )
+        .bind(id)
+        .first(),
+    ]);
   return c.json({
     facility,
+    agentEligibility,
     collateral: collateral.results,
     approvals: approvals.results,
     documents,

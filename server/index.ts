@@ -31,13 +31,16 @@ import { applyRolePreview } from './role-preview';
 import { ROLE_PREVIEW_HEADER } from '../shared/role-preview';
 import { industrySectorRoutes } from './industry-sectors';
 import { getVatBps, syncVat } from './vat';
+import { canEditPaymentTransfer, transferSettings } from './payment-transfer';
+import { claims } from './claims';
 const app = new Hono<AppContext>();
 app.use('/api/*', async (c, next) =>
   bodyLimit({
     maxSize:
       ['/api/documents/upload', '/api/guarantees', '/api/request-form-draft'].includes(
         c.req.path,
-      ) || /^\/api\/guarantees\/[^/]+\/received-(application|wording)$/.test(c.req.path)
+      ) ||
+      /^\/api\/guarantees\/[^/]+\/received-(application|wording|signed-document)$/.test(c.req.path)
         ? 1500 * 1024
         : 64 * 1024,
     onError: (ctx) => ctx.json({ error: 'הבקשה גדולה מדי' }, 413),
@@ -102,12 +105,14 @@ app.route('/api/facilities', facilities);
 app.route('/api', indexation);
 app.route('/api', directories);
 app.route('/api/settings', settings);
+app.route('/api', transferSettings);
 app.route('/api', paymentNotices);
 app.route('/api', guarantees);
 app.route('/api', documents);
 app.route('/api', documentWorkflow);
 app.route('/api', trackingExport);
 app.route('/api', amendments);
+app.route('/api', claims);
 app.route('/api', alerts);
 app.route('/api', agents);
 app.route('/api', agentSettlements);
@@ -133,6 +138,8 @@ app.get('/api/bootstrap', async (c) => {
     ]);
   return c.json({
     user: c.get('user'),
+    paymentTransferEditable:
+      canEditPaymentTransfer(c.env, c.get('account').email) && !c.req.header(ROLE_PREVIEW_HEADER),
     vatBps,
     vatSync,
     industrySectors: industrySectors.results.map((sector) => sector.name),
@@ -151,6 +158,7 @@ app.get('/api/audit', async (c) => {
 app.notFound((c) => c.json({ error: 'הנתיב אינו קיים' }, 404));
 app.onError((err, c) => {
   const reviewErrors: Record<string, string> = {
+    FACILITY_CLAIM_HOLD: 'המסגרת מוקפאת עקב חילוט פתוח. יש להשלים את הטיפול בחילוט ולאשר שחרור.',
     FACILITY_HAS_GUARANTEES: 'לא ניתן לבטל מסגרת שיש בה ניצול או שריון. יש לבחור Run-Off.',
     FACILITY_CLOSED_TO_ISSUANCE: 'המסגרת סגורה להנפקות חדשות',
     REVIEW_APPROVALS_REQUIRED:

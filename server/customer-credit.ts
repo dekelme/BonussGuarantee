@@ -4,12 +4,12 @@ import { deny, requirePermission, type AppContext } from './http';
 import { eventStatement, getGuarantee, versionedStatements } from './db';
 
 export const customerCredit = new Hono<AppContext>();
-export async function creditSummary(db: D1Database, companyId: string, requestId: string) {
+export async function creditSummary(db: D1Database, facilityId: string, requestId: string) {
   return (await db
     .prepare(
-      'SELECT COALESCE(SUM(amountMinor),0) balanceMinor, COALESCE(SUM(CASE WHEN requestId=? AND (amountMinor<0 OR reversalOf IS NOT NULL) THEN -amountMinor ELSE 0 END),0) appliedMinor FROM customer_credit_movements WHERE companyId=?',
+      'SELECT COALESCE(SUM(m.amountMinor),0) balanceMinor, COALESCE(SUM(CASE WHEN m.requestId=? AND (m.amountMinor<0 OR m.reversalOf IS NOT NULL) THEN -m.amountMinor ELSE 0 END),0) appliedMinor FROM customer_credit_movements m JOIN requests r ON r.id=m.requestId WHERE r.facilityId=?',
     )
-    .bind(requestId, companyId)
+    .bind(requestId, facilityId)
     .first<{ balanceMinor: number; appliedMinor: number }>())!;
 }
 export function reverseCreditOnCancellation(
@@ -30,7 +30,7 @@ export function reverseCreditOnCancellation(
 customerCredit.get('/guarantees/:id/customer-credit', async (c) => {
   const g = await getGuarantee(c.env.DB, c.req.param('id'));
   if (!g) deny('הערבות לא נמצאה', 404);
-  return c.json(await creditSummary(c.env.DB, g.companyId, g.id));
+  return c.json(await creditSummary(c.env.DB, g.facilityId, g.id));
 });
 customerCredit.post('/guarantees/:id/customer-credit', async (c) => {
   const user = c.get('user');

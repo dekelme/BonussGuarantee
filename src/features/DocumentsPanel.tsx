@@ -8,6 +8,9 @@ import { datetime } from '../lib/format';
 import { Empty, ErrorBox, Field } from '../components/ui';
 import { amendmentDocumentKinds } from '../../shared/amendments';
 import { ResourceReference } from '../components/ResourceReference';
+import { ReceivedDocumentInput } from '../components/ReceivedDocumentInput';
+import { emptyReceipt } from '../../shared/received-document';
+import { SearchableSelect } from '../components/SearchableSelect';
 
 const kinds = [
   'טופס בקשה',
@@ -37,40 +40,60 @@ export function DocumentsPanel({
   documents,
   editable,
   onSaved,
+  requestVersion,
 }: {
   entityId: string;
   entityType: 'facility' | 'guarantee' | 'amendment';
   documents: DocumentLink[];
   editable: boolean;
   onSaved: () => void;
+  requestVersion?: number;
 }) {
   const [open, setOpen] = useState(false),
     [mode, setMode] = useState<'link' | 'file'>('link'),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const [selection, setSelection] = useState('');
+  const [receipt, setReceipt] = useState(emptyReceipt);
+  const signedFlow: Record<string, string> = {
+    'טופס בקשה חתום': 'received-application',
+    'אישור נוסח חתום': 'received-wording',
+    'נספח עמלות חתום': 'received-signed-document',
+    'המחאת זכות חתומה': 'received-signed-document',
+  };
+  const signedEndpoint = requestVersion ? signedFlow[selection] : undefined;
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setBusy(true);
     setError('');
     try {
-      const file = form.get('file');
-      let upload: { base64: string; mime: string } | undefined;
-      if (mode === 'file') {
-        if (!(file instanceof File) || !file.size) throw new Error('יש לבחור קובץ');
-        const { base64, mime } = await readDocumentFile(file);
-        upload = { base64, mime };
+      if (signedEndpoint) {
+        await api(`/guarantees/${encodeURIComponent(entityId)}/${signedEndpoint}`, {
+          version: requestVersion,
+          receipt,
+          kind: selection === 'נספח עמלות חתום' ? 'fees' : 'assignment',
+        });
+        setReceipt(emptyReceipt());
+      } else {
+        const file = form.get('file');
+        let upload: { base64: string; mime: string } | undefined;
+        if (mode === 'file') {
+          if (!(file instanceof File) || !file.size) throw new Error('יש לבחור קובץ');
+          const { base64, mime } = await readDocumentFile(file);
+          upload = { base64, mime };
+        }
+        await api(mode === 'file' ? '/documents/upload' : '/documents', {
+          entityId,
+          entityType,
+          name: form.get('name'),
+          kind: form.get('kind'),
+          url: form.get('url'),
+          version: Number(form.get('version')),
+          notes: form.get('notes'),
+          ...upload,
+        });
       }
-      await api(mode === 'file' ? '/documents/upload' : '/documents', {
-        entityId,
-        entityType,
-        name: form.get('name'),
-        kind: form.get('kind'),
-        url: form.get('url'),
-        version: Number(form.get('version')),
-        notes: form.get('notes'),
-        ...upload,
-      });
       setOpen(false);
       onSaved();
     } catch (error) {
@@ -97,44 +120,69 @@ export function DocumentsPanel({
       {open && (
         <form onSubmit={save} className="record-form">
           <div className="form-grid">
-            <Field label="שמירת המסמך">
-              <select value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
-                <option value="link">קישור או נתיב רשת</option>
-                <option value="file">העלאת קובץ PDF או Word עד 1MB</option>
-              </select>
-            </Field>
-            <Field label="שם המסמך">
-              <input name="name" required maxLength={200} />
-            </Field>
             <Field label="סוג מסמך">
-              <select name="kind">
+              <SearchableSelect
+                label="סוג מסמך"
+                name="kind"
+                value={selection}
+                required
+                onValueChange={(nextValue) => {
+                  if (nextValue === selection) return;
+                  setSelection(nextValue);
+                  setReceipt(emptyReceipt());
+                }}
+              >
+                <option value="">בחירת סוג מסמך</option>
                 {(entityType === 'amendment' ? amendmentDocumentKinds : kinds).map((kind) => (
-                  <option key={kind}>{kind}</option>
+                  <option value={kind} key={kind}>
+                    {kind}
+                  </option>
                 ))}
-              </select>
+              </SearchableSelect>
             </Field>
-            {mode === 'link' ? (
-              <Field label="קישור או נתיב רשת למסמך">
-                <input
-                  name="url"
-                  type="text"
-                  dir="ltr"
-                  placeholder="https:// או נתיב רשת מלא"
-                  required
-                  maxLength={2000}
-                />
-              </Field>
+            {signedEndpoint ? (
+              <div className="full-width">
+                <ReceivedDocumentInput title={selection} value={receipt} onChange={setReceipt} />
+              </div>
             ) : (
-              <Field label="קובץ מסמך">
-                <input name="file" type="file" accept=".pdf,.docx" required />
-              </Field>
+              <>
+                <Field label="שמירת המסמך">
+                  <SearchableSelect
+                    label="שמירת המסמך"
+                    value={mode}
+                    onValueChange={(selection) => setMode(selection as typeof mode)}
+                  >
+                    <option value="link">קישור או נתיב רשת</option>
+                    <option value="file">העלאת קובץ PDF או Word עד 1MB</option>
+                  </SearchableSelect>
+                </Field>
+                <Field label="שם המסמך">
+                  <input name="name" required maxLength={200} />
+                </Field>
+                {mode === 'link' ? (
+                  <Field label="קישור או נתיב רשת למסמך">
+                    <input
+                      name="url"
+                      type="text"
+                      dir="ltr"
+                      placeholder="https:// או נתיב רשת מלא"
+                      required
+                      maxLength={2000}
+                    />
+                  </Field>
+                ) : (
+                  <Field label="קובץ מסמך">
+                    <input name="file" type="file" accept=".pdf,.docx" required />
+                  </Field>
+                )}
+                <Field label="גרסה">
+                  <NumberInput name="version" min={1} step={1} defaultValue={1} required />
+                </Field>
+                <Field label="הערה">
+                  <textarea name="notes" maxLength={2000} rows={2} />
+                </Field>
+              </>
             )}
-            <Field label="גרסה">
-              <NumberInput name="version" min={1} step={1} defaultValue={1} required />
-            </Field>
-            <Field label="הערה">
-              <textarea name="notes" maxLength={2000} rows={2} />
-            </Field>
           </div>
           <button className="button primary" disabled={busy}>
             {busy ? 'שומר…' : 'שמירת מסמך'}

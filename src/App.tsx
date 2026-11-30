@@ -16,10 +16,11 @@ import {
   Settings2,
   LogOut,
   Menu,
+  ChevronDown,
   X,
   UsersRound,
 } from 'lucide-react';
-import { statuses, type Bootstrap, type Guarantee, type Portfolio } from '../shared/domain';
+import { can, statuses, type Bootstrap, type Guarantee, type Portfolio } from '../shared/domain';
 import { api, useApi } from './lib/api';
 import { Loading, ErrorBox } from './components/ui';
 import { Dashboard } from './pages/Dashboard';
@@ -74,10 +75,22 @@ export default function App() {
     'push',
   );
   const [mobile, setMobile] = useState(false),
+    [showStages, setShowStages] = useState(false),
     [toast, setToast] = useState('');
   const bootstrap = useApi<Bootstrap>('/bootstrap', revision),
     portfolio = useApi<Portfolio>('/portfolio', revision);
   const counts = useApi<Record<string, number>>('/guarantees/counts', revision);
+  const reviewCounts = useApi<{ total: number }>('/reviews/counts', revision);
+  const [draftRevision, setDraftRevision] = useState(0);
+  const formDraft = useApi<{ draft: { id: string } | null }>(
+    page === 'guarantees' &&
+      status === 'draft' &&
+      bootstrap.data &&
+      can(bootstrap.data.user.role, 'write')
+      ? '/request-form-draft'
+      : null,
+    revision + draftRevision,
+  );
   const b = bootstrap.data,
     p = portfolio.data;
   function navigate(id: string, filter = '') {
@@ -91,6 +104,7 @@ export default function App() {
       'push',
     );
     setMobile(false);
+    setShowStages(false);
   }
   function refresh() {
     setRevision((x) => x + 1);
@@ -132,6 +146,9 @@ export default function App() {
       ],
     },
   ];
+  const selectedStage = groups
+    .flatMap((group) => group.items)
+    .find(([value]) => value === status)?.[1];
   return (
     <div className="workbench">
       <aside className={`work-rail ${mobile ? 'is-open' : ''}`}>
@@ -161,6 +178,9 @@ export default function App() {
                 <n.icon size={18} />
                 <span>{n.label}</span>
                 {n.id === 'alerts' && !!p?.alerts.length && <i>{p.alerts.length}</i>}
+                {n.id === 'reviews' && !!reviewCounts.data?.total && (
+                  <i>{reviewCounts.data.total}</i>
+                )}
               </button>
             ))}
         </nav>
@@ -193,27 +213,42 @@ export default function App() {
           {page === 'guarantees' && (
             <aside className="process-nav" aria-label="שלבי טיפול בערבות">
               <div className="process-caption">ניהול תיק הערבויות</div>
-              {groups.map((group) => (
-                <section key={group.title}>
-                  <h2>{group.title}</h2>
-                  {group.items.map(([value, label]) => (
-                    <button
-                      key={value}
-                      className={page === 'guarantees' && status === value ? 'selected' : ''}
-                      onClick={() => navigate('guarantees', value)}
-                    >
-                      <span>{label}</span>
-                      <b
-                        className={['approval', 'payment', 'claimed'].includes(value) ? 'rose' : ''}
+              <button
+                type="button"
+                className="process-toggle"
+                aria-expanded={showStages}
+                aria-controls="guarantee-stages"
+                onClick={() => setShowStages(!showStages)}
+              >
+                <span>שלבי טיפול{selectedStage ? ` · ${selectedStage}` : ''}</span>
+                <ChevronDown size={16} aria-hidden="true" />
+              </button>
+              <div className="process-groups" id="guarantee-stages" data-expanded={showStages}>
+                {groups.map((group) => (
+                  <section key={group.title}>
+                    <h2>{group.title}</h2>
+                    {group.items.map(([value, label]) => (
+                      <button
+                        key={value}
+                        className={status === value ? 'selected' : ''}
+                        aria-pressed={status === value}
+                        onClick={() => navigate('guarantees', value)}
                       >
-                        {value
-                          ? (counts.data?.[value] ?? 0)
-                          : Object.values(counts.data ?? {}).reduce((a, b) => a + b, 0)}
-                      </b>
-                    </button>
-                  ))}
-                </section>
-              ))}
+                        <span>{label}</span>
+                        <b
+                          className={
+                            ['approval', 'payment', 'claimed'].includes(value) ? 'rose' : ''
+                          }
+                        >
+                          {value
+                            ? (counts.data?.[value] ?? 0)
+                            : Object.values(counts.data ?? {}).reduce((a, b) => a + b, 0)}
+                        </b>
+                      </button>
+                    ))}
+                  </section>
+                ))}
+              </div>
               <div className="process-note">
                 <span className="status-dot" />
                 נתוני {b?.demo ? 'סביבת פיתוח' : 'המערכת'}
@@ -240,13 +275,27 @@ export default function App() {
                   <Dashboard data={p} onSelect={setSelected} onNavigate={navigate} />
                 )}
                 {(page === 'guarantees' || page === 'pipeline') && (
-                  <Guarantees
-                    bootstrap={b}
-                    revision={revision}
-                    onSelect={setSelected}
-                    onNew={() => setNewRequest(true)}
-                    pipeline={page === 'pipeline'}
-                  />
+                  <>
+                    {page === 'guarantees' && status === 'draft' && formDraft.data?.draft && (
+                      <div className="info-box inline-actions">
+                        <span>יש לך טיוטת בקשת ערבות שטרם הוגשה.</span>
+                        <button
+                          type="button"
+                          className="button secondary"
+                          onClick={() => setNewRequest(true)}
+                        >
+                          המשך עריכת הטיוטה
+                        </button>
+                      </div>
+                    )}
+                    <Guarantees
+                      bootstrap={b}
+                      revision={revision}
+                      onSelect={setSelected}
+                      onNew={() => setNewRequest(true)}
+                      pipeline={page === 'pipeline'}
+                    />
+                  </>
                 )}
                 {page === 'facilities' && (
                   <Facilities
@@ -304,7 +353,10 @@ export default function App() {
         <NewGuarantee
           bootstrap={b}
           template={typeof newRequest === 'object' ? newRequest : undefined}
-          onClose={() => setNewRequest(false)}
+          onClose={() => {
+            setNewRequest(false);
+            setDraftRevision((r) => r + 1);
+          }}
           onSaved={(id) => {
             setNewRequest(false);
             updateView({ guarantee: id, 'guarantee.tab': 'workflow' }, 'push');

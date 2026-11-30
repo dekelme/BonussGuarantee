@@ -1,3 +1,4 @@
+import { SearchableSelect } from '../components/SearchableSelect';
 import { NumberInput } from '../components/NumberInput';
 import { ResourceReference } from '../components/ResourceReference';
 import { useState, type FormEvent } from 'react';
@@ -9,65 +10,27 @@ import { date, money } from '../lib/format';
 import { ErrorBox, Field, Loading, Modal, ModalForm, Empty } from '../components/ui';
 
 export function AgentPicker({ onSelect }: { onSelect: (id: string) => void }) {
-  const [search, setSearch] = useState(''),
-    [page, setPage] = useState(1);
-  const { data, error } = useApi<{ items: Agent[]; total: number }>(
-    `/agents?search=${encodeURIComponent(search)}&page=${page}`,
+  const { data, error, loading } = useApi<Pick<Agent, 'id' | 'name' | 'registration'>[]>(
+    '/agents/options?active=true',
   );
   return (
     <>
-      <Field label="חיפוש סוכן לפי שם או מזהה">
-        <input
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(1);
-            onSelect('');
-          }}
-        />
-      </Field>
       <ErrorBox message={error} />
       <Field label="סוכן / מתווך *">
-        <select
+        <SearchableSelect
+          label="סוכן / מתווך *"
           required
-          defaultValue=""
-          onChange={(e) => onSelect(e.target.value)}
-          key={`${search}-${page}`}
+          disabled={loading}
+          onValueChange={onSelect}
         >
-          <option value="">בחירת סוכן</option>
-          {data?.items.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-              {a.active ? '' : ' · לא פעיל להפניות חדשות'}
+          <option value="">{loading ? 'טוען סוכנים…' : 'בחירת סוכן'}</option>
+          {data?.map((agent) => (
+            <option key={agent.id} value={agent.id} data-search={agent.registration}>
+              {agent.name}
             </option>
           ))}
-        </select>
+        </SearchableSelect>
       </Field>
-      {(data?.total ?? 0) > 50 && (
-        <div className="pagination">
-          <button
-            type="button"
-            disabled={page === 1}
-            onClick={() => {
-              setPage(page - 1);
-              onSelect('');
-            }}
-          >
-            הקודם
-          </button>
-          <span>עמוד {page}</span>
-          <button
-            type="button"
-            disabled={page * 50 >= (data?.total ?? 0)}
-            onClick={() => {
-              setPage(page + 1);
-              onSelect('');
-            }}
-          >
-            הבא
-          </button>
-        </div>
-      )}
     </>
   );
 }
@@ -164,10 +127,14 @@ export function GuaranteeAgent({
           <div className="form-grid">
             <AgentPicker onSelect={setAgentId} />
             <Field label="סוג עסקה">
-              <select value={kind} onChange={(e) => setKind(e.target.value)}>
+              <SearchableSelect
+                label="סוג עסקה"
+                value={kind}
+                onValueChange={(selection) => setKind(selection)}
+              >
                 <option value="initial">ערבות ראשונה</option>
                 <option value="renewal">חידוש לאותו לקוח ומוטב</option>
-              </select>
+              </SearchableSelect>
             </Field>
             <Field label="תאריך הפניה *">
               <input type="date" name="referredOn" required max={today()} defaultValue={today()} />
@@ -245,10 +212,10 @@ export function GuaranteeAgent({
             submitLabel="שמירת החלטה"
           >
             <Field label="החלטה">
-              <select name="decision">
+              <SearchableSelect label="החלטה" name="decision">
                 <option value="approved">אישור</option>
                 <option value="rejected">דחייה</option>
-              </select>
+              </SearchableSelect>
             </Field>
             <Field label="נימוק הבדיקה *">
               <textarea name="reason" required minLength={3} />

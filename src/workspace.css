@@ -22,11 +22,9 @@
   font-size: 12px;
 }
 .advanced-filters input,
-.advanced-filters select,
 .pricing-rules input,
-.pricing-rules select,
-.record-form input,
-.index-component select {
+.record-form input:where(:not([type='checkbox'], [type='radio'], [type='hidden'])),
+.index-component input[role='combobox'] {
   width: 100%;
   min-width: 0;
   padding: 8px;
@@ -90,15 +88,20 @@
   padding: 10px;
   max-height: 350px;
 }
-.check-option {
-  display: inline-flex;
-  align-items: center;
+label:is(.check-option, .check-line) {
+  display: flex;
+  align-items: baseline;
   gap: 8px;
-  margin: 7px 12px;
+  min-block-size: 32px;
+  padding-block: 6px;
+  margin-block: 3px;
+  line-height: 1.55;
+  cursor: pointer;
+  overflow-wrap: anywhere;
 }
-.check-option input {
-  width: 16px;
-  height: 16px;
+label:is(.check-option, .check-line) > input[type='checkbox'] {
+  align-self: start;
+  margin-block-start: 3px;
 }
 .modal fieldset {
   border: 1px solid #e4ebed;
@@ -336,6 +339,9 @@ body {
 .process-nav button.selected {
   font-weight: 600;
 }
+.process-nav .process-toggle {
+  display: none;
+}
 .process-nav b {
   margin-right: auto;
   min-width: 23px;
@@ -441,10 +447,9 @@ body {
   flex-wrap: wrap;
 }
 .filter-toolbar .search-field {
-  min-width: 160px;
-  flex: 1;
+  min-width: 0;
+  flex: 2 1 210px;
 }
-.filter-toolbar select,
 .search-field input {
   font-size: 12px;
 }
@@ -453,14 +458,11 @@ body {
   border: 1px solid #e8eeee;
   border-radius: 3px;
 }
-.filter-toolbar select {
-  border-radius: 3px;
-  background: white;
-  padding: 8px;
-  max-width: 180px;
-}
 .table-scroll {
   border-top: 1px solid var(--border);
+  max-inline-size: 100%;
+  scrollbar-width: thin;
+  scrollbar-color: #9bc5ce #f1f6f7;
 }
 table {
   font-size: 13px;
@@ -584,17 +586,18 @@ td small,
   background: #fff0f5;
 }
 .tabs {
-  display: flex;
-  gap: 18px;
-  margin: 0 0 18px;
+  gap: 2px 12px;
+  margin: 0 0 14px;
   border-bottom: 1px solid var(--border);
 }
 .tabs > button {
   font-size: 12px;
-  padding: 10px 4px;
+  min-block-size: 35px;
+  padding: 7px 6px;
+  line-height: 1.35;
+  color: #667980;
 }
 .tabs > button.active {
-  border-bottom: 2px solid #70b7c8;
   color: #2b7789;
 }
 .form-note {
@@ -722,9 +725,8 @@ td small,
 .span-2 {
   grid-column: 1/-1;
 }
-.entity-form input[type='checkbox'] {
-  width: 16px;
-  height: 16px;
+.button-group .searchable-select {
+  flex: 0 1 170px;
 }
 .rail-scrim {
   display: none;
@@ -855,12 +857,26 @@ td small,
   }
   .process-nav {
     min-height: 0;
+    padding: 0 12px;
+  }
+  .process-nav .process-toggle {
+    display: flex;
+    justify-content: space-between;
+    min-block-size: 44px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .process-toggle[aria-expanded='true'] svg {
+    transform: rotate(180deg);
+  }
+  .process-groups[data-expanded='false'] {
+    display: none;
+  }
+  .process-groups[data-expanded='true'] {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
     gap: 8px;
-    overflow: visible;
-    padding: 12px;
-    direction: rtl;
+    padding-block: 8px;
   }
   .process-caption,
   .process-note {
@@ -874,9 +890,10 @@ td small,
     font-size: 11px;
   }
   .process-nav button {
-    font-size: 10px;
-    padding: 3px 0;
-    gap: 2px;
+    min-block-size: 33px;
+    font-size: 11px;
+    padding: 4px 2px;
+    gap: 4px;
   }
   .process-nav b {
     min-width: 19px;
@@ -929,5 +946,65 @@ td small,
   .work-title {
     direction: rtl;
     justify-content: space-between;
+  }
+  .work-title .rail-toggle {
+    order: 1;
+  }
+  .filter-toolbar .search-field {
+    flex-basis: 100%;
+  }
+  .filter-toolbar .search-field input {
+    min-block-size: 26px;
+    padding-block: 3px;
+  }
+  .guarantee-grid {
+    gap: 12px;
+    padding: 12px 0;
+  }
+  .guarantee-card {
+    padding: 15px;
+  }
+  .guarantee-card .card-top,
+  .guarantee-card .card-date {
+    margin-bottom: 10px;
+  }
+  .guarantee-card .card-amount {
+    margin-block: 10px 5px;
+    font-size: 23px;
+  }
+  .filter-toolbar > .field {
+    flex: 1 1 140px;
+  }
+  .filter-toolbar > .searchable-select {
+    flex-basis: calc(50% - 4px);
+  }
+  .tabs {
+    gap: 3px 7px;
+  }
+  .button {
+    max-inline-size: 100%;
+    white-space: normal;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+  }
+  .table-scroll table:has(> thead > tr > th:nth-child(5)) {
+    min-inline-size: 580px;
+  }
+  .table-scroll .button {
+    max-inline-size: none;
+    white-space: nowrap;
+    text-wrap: nowrap;
+    overflow-wrap: normal;
+  }
+  .modal-footer .button,
+  .detail-footer .button,
+  .page-heading .button {
+    min-block-size: 40px;
+  }
+  .modal-footer {
+    gap: 8px;
+  }
+  label:is(.check-option, .check-line) {
+    min-block-size: 40px;
   }
 }

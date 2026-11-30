@@ -4,6 +4,8 @@ import { Buffer } from 'node:buffer';
 import {
   amendmentSchema,
   amendmentComparison,
+  amendmentWordingTemplate,
+  amendmentWordingTemplates,
   approvedAmendmentPricing,
   earlyReturnPricing,
   type Amendment,
@@ -27,9 +29,10 @@ import {
   eventStatement,
 } from './db';
 import { calculateValuation, calculationStatement } from './indexation';
-import { documentFields } from './document-fields';
+import { documentAmount, documentFields } from './document-fields';
 import { getDocumentProfile } from './document-workflow';
 import { fillTemplate, templateHash } from './document-templates';
+import { fillAmendmentPdf } from './amendment-wording-pdf';
 
 export const amendments = new Hono<AppContext>();
 type AmendmentRow = Omit<
@@ -259,15 +262,11 @@ amendments.post('/amendments/:id/actions', async (c) => {
         ? null
         : await requiredDocument(db, a.id, 'טופס בקשת שינוי חתום');
       const evidence = earlyReturn ? await refundEvidence(db, a, x, u.id) : null;
-      const draftDocumentId = evidence
-        ? evidence.beneficiaryCancellationDocumentId
-        : await requiredDocument(db, a.id, 'אישור נוסח שינוי חתום');
+      const draftDocumentId = evidence?.beneficiaryCancellationDocumentId ?? null;
       if (a.kind === 'amend' && x.minimumFeeMinor === undefined)
         deny('יש לאשר את עמלת המינימום לפי ההסכם, גם אם היא אפס', 422);
       if (a.kind === 'amend' && x.minimumDocumentFeeMinor === undefined)
         deny('יש לאשר מינימום לעריכת מסמכים לפי ההסכם, גם אם הוא אפס', 422);
-      const draftSourceId =
-        a.kind === 'amend' ? await requiredDocument(db, a.id, 'טיוטת שינוי') : null;
       const returnOn = earlyReturn ? (x.returnOn ?? evidence?.physicalReturnedOn ?? today()) : null;
       if (returnOn && (returnOn > today() || returnOn < (g.issuedAt?.slice(0, 10) ?? g.startsOn)))
         deny('מועד סיום החבות חייב להיות ממועד ההנפקה ועד היום', 422);
@@ -282,14 +281,12 @@ amendments.post('/amendments/:id/actions', async (c) => {
             x.minimumDocumentFeeMinor,
           );
       const deltaMinor = pricing.totalMinor - x.paidBeforeMinor;
-      if (evidence || deltaMinor < 0)
-        Object.assign(changes, evidence ?? (await refundEvidence(db, a, x, u.id)));
+      if (evidence) Object.assign(changes, evidence);
       Object.assign(changes, {
         status: deltaMinor === 0 ? 'ready' : 'payment',
         approvedBy: u.id,
         requestDocumentId,
         draftDocumentId,
-        draftSourceId,
         returnOn,
         approvedPricing: JSON.stringify(pricing),
         paidBeforeMinor: x.paidBeforeMinor,
@@ -486,7 +483,10 @@ amendments.post('/amendments/:id/generate-document', async (c) => {
     deny('הבקשה כבר הסתיימה', 422);
   if (x.kind === 'draft' && !['draft', 'approval'].includes(a.status))
     deny('אין לשנות את גרסת הנוסח לאחר האישור; ניתן לבטל ולפתוח בקשה חדשה', 422);
-  if (x.kind === 'draft' && !a.proposed.wording) deny('יש להזין נוסח שינוי כפי שהתקבל בבקשה', 422);
+  const suppliedTemplate =
+    x.kind === 'draft' && !a.proposed.wording ? amendmentWordingTemplate(a) : null;
+  if (x.kind === 'draft' && !suppliedTemplate && !a.proposed.wording)
+    deny('לבקשה זו יש לצרף טיוטה מהמנפיק או להזין נוסח חיצוני בבקשה', 422);
   if (x.kind === 'fees' && !a.approvedPricing)
     deny('נספח לשינוי מופק לאחר אישור החיוב בידי מנהל', 422);
   const g = await getGuarantee(db, a.requestId);
@@ -504,6 +504,15 @@ amendments.post('/amendments/:id/generate-document', async (c) => {
     wording: a.proposed.wording,
     wordingReference: (g.externalNumber || g.number || g.id) + ' / שינוי ' + a.id.slice(0, 8),
   });
+  if (suppliedTemplate) {
+    if (!g.number) deny('נדרש מספר הערבות שהונפקה להפקת נוסח שינוי', 422);
+    if (!fields.ownerRegistration.trim()) deny('נדרש ח.פ. של מבקש הערבות', 422);
+    Object.assign(fields, {
+      guaranteeNumber: g.number,
+      previousPrincipal: documentAmount(a.before.principalMinor),
+      newPrincipal: documentAmount(a.proposed.principalMinor),
+    });
+  }
   if (x.kind === 'fees') {
     if (!p.data.agreementReference && !g.contractNumber)
       deny('חסר מספר הסכם במקור; יש לצרף נספח מאושר חיצוני במקום להמציא מספר הסכם', 422);
@@ -516,7 +525,10 @@ amendments.post('/amendments/:id/generate-document', async (c) => {
       new Intl.NumberFormat('he-IL').format(Math.abs(a.deltaMinor ?? 0) / 100) +
       ' ₪. יתרה זו כבר כוללת מע״מ.';
   }
-  const bytes = await fillTemplate(x.kind, fields),
+  const template = suppliedTemplate ?? x.kind,
+    { bytes, sourceSha256 } = suppliedTemplate
+      ? await fillAmendmentPdf(suppliedTemplate, fields)
+      : { bytes: await fillTemplate(x.kind, fields), sourceSha256: templateHash(x.kind) },
     id = crypto.randomUUID(),
     kind = x.kind === 'draft' ? 'טיוטת שינוי' : 'נספח עמלות שינוי';
   const version = await db
@@ -547,7 +559,9 @@ amendments.post('/amendments/:id/generate-document', async (c) => {
             '/api/documents/' + id + '/file',
             version!.n,
             u.id,
-            'בקשת שינוי ' + a.id + '; חתימה מחוץ למערכת',
+            suppliedTemplate
+              ? `תבנית בונוס · ${amendmentWordingTemplates[suppliedTemplate]} · חתימה מחוץ למערכת`
+              : 'בקשת שינוי ' + a.id + '; חתימה מחוץ למערכת',
           ),
         db
           .prepare(
@@ -556,13 +570,14 @@ amendments.post('/amendments/:id/generate-document', async (c) => {
           .bind(
             id,
             Buffer.from(bytes).toString('base64'),
-            DOCX_MIME,
+            suppliedTemplate ? 'application/pdf' : DOCX_MIME,
             bytes.length,
             hash,
             x.kind,
-            templateHash(x.kind),
+            sourceSha256,
             JSON.stringify({
               amendmentId: a.id,
+              template,
               proposed: a.proposed,
               pricing: target.pricing,
               fields,

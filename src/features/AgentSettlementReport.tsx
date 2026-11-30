@@ -1,3 +1,4 @@
+import { SearchableSelect } from '../components/SearchableSelect';
 import { useState } from 'react';
 import { settlementMethods, type SettlementMethod } from '../../shared/agents';
 import { settlementPeriod, type AgentSettlement } from '../../shared/agent-settlements';
@@ -41,32 +42,37 @@ export function AgentSettlementReport({
     validMonth ? query + '&page=' + page : null,
     revision,
   );
-  const agents = useApi<{ id: string; name: string }[]>('/agents/options', revision);
+  const agents = useApi<{ id: string; name: string; registration: string }[]>(
+    '/agents/options',
+    revision,
+  );
   const projected = !!data && data.period.endsOn > today();
   return (
     <section className="panel">
       <div className="filter-toolbar">
         <Field label="שם הסוכן">
-          <select
+          <SearchableSelect
+            label="שם הסוכן"
             value={agentId}
-            onChange={(e) => {
-              onAgent(e.target.value);
+            onValueChange={(nextValue) => {
+              onAgent(nextValue);
               setPage(1);
             }}
           >
             <option value="">כל הסוכנים</option>
             {agents.data?.map((agent) => (
-              <option key={agent.id} value={agent.id}>
+              <option key={agent.id} value={agent.id} data-search={agent.registration}>
                 {agent.name}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </Field>
         <Field label="שיטת התחשבנות">
-          <select
+          <SearchableSelect
+            label="שיטת התחשבנות"
             value={method}
-            onChange={(e) => {
-              setMethod(e.target.value as SettlementMethod);
+            onValueChange={(selection) => {
+              setMethod(selection as SettlementMethod);
               setPage(1);
             }}
           >
@@ -75,7 +81,7 @@ export function AgentSettlementReport({
                 {label}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </Field>
         <Field label="חודש בחתך המבוקש">
           <input

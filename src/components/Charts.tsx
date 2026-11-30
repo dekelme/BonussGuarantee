@@ -1,3 +1,4 @@
+import { SearchableSelect } from './SearchableSelect';
 import { useQueryState } from '../lib/query-state';
 import { useId } from 'react';
 import { guaranteeTypes, type Portfolio } from '../../shared/domain';
@@ -49,17 +50,17 @@ export function RunoffChart({ data }: { data: Portfolio['runoff'] }) {
         <div className="runoff-summary" aria-live="polite">
           <label>
             רבעון{' '}
-            <select
-              aria-label="רבעון בגרף החשיפה"
+            <SearchableSelect
+              label="רבעון בגרף החשיפה"
               value={selectedIndex}
-              onChange={(e) => setQuarter(Number(e.target.value))}
+              onValueChange={(selection) => setQuarter(Number(selection))}
             >
               {data.map((d, i) => (
                 <option value={i} key={d.label}>
                   {d.label}
                 </option>
               ))}
-            </select>
+            </SearchableSelect>
           </label>
           <span>
             {mode === 'principal' ? 'קרן' : 'משוערך'}: <strong>{money(selected[mode])}</strong>

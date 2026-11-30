@@ -1,4 +1,4 @@
-"""Compile supplied DOCX templates into private Worker modules, preserving other ZIP parts.
+"""Compile supplied Word sources into private Word and amendment PDF templates.
 
 Run with the bundled Python runtime. Originals stay outside the repository unchanged.
 The artifact contract in docs/DOCUMENT_TEMPLATES.md records the permitted slots.
@@ -15,13 +15,23 @@ DEST.mkdir(parents=True, exist_ok=True)
 W='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 ns={'w':W}
 specs={'fees':'נספח עמלות.docx','draft':'נוסח ערבות - טיוטה.docx','assignment':'המחאת זכות.docx','request':'טופס בקשה להוצאה כתב ערבות.docx'}
+amendment_specs = {
+    'amendment-extension': ('נוסח הארכת ערבות קיימת.docx', 3),
+    'amendment-amount': ('נוסח שינוי סכום ערבות קיימת.docx', 2),
+    'amendment-both': ('נוסח שינוי סכום ותוקף ערבות קיימת.docx', 2),
+}
+specs.update({kind: filename for kind, (filename, _) in amendment_specs.items()})
+selected = sys.argv[2:] or list(specs)
 inventory={}
-for kind,filename in specs.items():
+for kind in selected:
+    filename = specs[kind]
     original=SOURCE/filename
     with ZipFile(original) as z:
         xml=z.read('word/document.xml')
         root=ET.fromstring(xml)
         paragraphs=root.findall('.//w:p',ns)
+        def paragraph_text(index):
+            return ''.join(n.text or '' for n in paragraphs[index].findall('.//w:t', ns))
         def replace(index,pattern,value):
             p=paragraphs[index]
             nodes=p.findall('.//w:t',ns)
@@ -65,6 +75,39 @@ for kind,filename in specs.items():
                 for symbol in p.findall('.//w:sym',ns):symbol.getparent().remove(symbol)
                 for numbering in p.findall('w:pPr/w:numPr',ns):numbering.getparent().remove(numbering)
             replace(29,r'נא להוציא','{{existingChoice}} נא להוציא');replace(30,r'נא להוציא','{{attachedChoice}} נא להוציא')
+        elif kind in amendment_specs:
+            _, recipient = amendment_specs[kind]
+            body = recipient + 3
+            slot(0, 'date')
+            slot(recipient, 'beneficiaryName', r'\{שם המוטב\}')
+            slot(recipient + 1, 'guaranteeNumber')
+            slot(body, 'guaranteeNumber')
+            # The registered name already includes its legal suffix where applicable.
+            slot(body, 'ownerName', r'_{4,}(?: בע"מ)?')
+            slot(body, 'ownerRegistration')
+            if kind != 'amendment-extension':
+                slot(body, 'previousPrincipal')
+                slot(body, 'newPrincipal')
+            if kind != 'amendment-amount':
+                slot(body, 'endsOn')
+            closing = [paragraph_text(i) for i in range(body + 2, len(paragraphs))
+                       if paragraph_text(i).strip()]
+            if len(closing) != 4:
+                raise ValueError(f'{kind}: unexpected signature block')
+            pdf_template = {
+                'sourceSha256': hashlib.sha256(original.read_bytes()).hexdigest(),
+                'date': paragraph_text(0),
+                'salutation': paragraph_text(recipient - 1),
+                'recipient': paragraph_text(recipient),
+                'heading': paragraph_text(recipient + 1),
+                'body': paragraph_text(body),
+                'conditions': paragraph_text(body + 1),
+                'closing': closing,
+            }
+            (DEST / (kind + '.json')).write_text(
+                json.dumps(pdf_template, ensure_ascii=False, indent=2) + '\n', encoding='utf8')
+            inventory[kind] = {'sourceName': filename, 'sourceSha256': pdf_template['sourceSha256']}
+            continue
         else:
             slot(0,'date')
             for key in ['companyName','companyRegistration','debtorName','debtorAlias','contractNumber','purpose','contractAmount','contractAmountWords']:slot(5,key)
@@ -77,8 +120,10 @@ for kind,filename in specs.items():
                 target.writestr(copy.copy(entry),z.read(entry.filename) if entry.filename!='word/document.xml' else ET.tostring(root,xml_declaration=True,encoding='UTF-8',standalone=True))
         inventory[kind]={'sourceName':filename,'sourceSha256':hashlib.sha256(original.read_bytes()).hexdigest(),'compiledSha256':hashlib.sha256(compiled.read_bytes()).hexdigest(),'preservedParts':{p:hashlib.sha256(z.read(p)).hexdigest() for p in z.namelist() if p!='word/document.xml'}}
         (DEST/(kind+'.json')).write_text(json.dumps({'base64':base64.b64encode(compiled.read_bytes()).decode(),'sourceSha256':inventory[kind]['sourceSha256']},separators=(',',':')),encoding='utf8')
+Path('tmp').mkdir(exist_ok=True)
 Path('tmp/template-preservation.json').write_text(json.dumps(inventory,ensure_ascii=False,indent=2),encoding='utf8')
-print('Compiled 4 templates; original package parts retained except document.xml')
-book=load_workbook(SOURCE/'טמפלט ניהול ערבויות קיים.xlsx',data_only=True)
-tracking={'headers':[c.value for c in book.worksheets[0][1]],'aux':[[c.value for c in row] for row in book.worksheets[1]],'sha256':hashlib.sha256((SOURCE/'טמפלט ניהול ערבויות קיים.xlsx').read_bytes()).hexdigest()}
-Path('shared/tracking-template.json').write_text(json.dumps(tracking,ensure_ascii=False,indent=2),encoding='utf8')
+print(f'Compiled {len(inventory)} templates from the supplied sources')
+if not sys.argv[2:]:
+    book=load_workbook(SOURCE/'טמפלט ניהול ערבויות קיים.xlsx',data_only=True)
+    tracking={'headers':[c.value for c in book.worksheets[0][1]],'aux':[[c.value for c in row] for row in book.worksheets[1]],'sha256':hashlib.sha256((SOURCE/'טמפלט ניהול ערבויות קיים.xlsx').read_bytes()).hexdigest()}
+    Path('shared/tracking-template.json').write_text(json.dumps(tracking,ensure_ascii=False,indent=2),encoding='utf8')

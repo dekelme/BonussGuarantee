@@ -3,6 +3,10 @@ import type {
   WorkflowChecklist as Checklist,
   WorkflowCheck,
 } from '../../shared/workflow-checklist';
+export function nextWorkflowCheck(checklist: Checklist, priority: string[]) {
+  const pending = checklist.items.filter((item) => !item.done && !item.optional);
+  return priority.map((id) => pending.find((item) => item.id === id)).find(Boolean) ?? pending[0];
+}
 export function WorkflowChecklist({
   checklist,
   priority,
@@ -17,15 +21,14 @@ export function WorkflowChecklist({
   onIssue?: () => void;
 }) {
   const pending = checklist.items.filter((item) => !item.done && !item.optional);
-  const next =
-    priority.map((id) => pending.find((item) => item.id === id)).find(Boolean) ?? pending[0];
+  const next = nextWorkflowCheck(checklist, priority);
   const history = checklist.items.filter((item) => item.done || item.optional);
   const showRow = (item: WorkflowCheck) => (
     <li key={item.id} className={item.done ? 'complete' : ''}>
       {item.done ? (
-        <CheckCircle2 size={20} aria-label="הושלם" />
+        <CheckCircle2 size={15} aria-label="הושלם" />
       ) : (
-        <Circle size={20} aria-label={item.optional ? 'אופציונלי' : 'טרם הושלם'} />
+        <Circle size={15} aria-label={item.optional ? 'אופציונלי' : 'טרם הושלם'} />
       )}
       <div>
         <strong>{item.label}</strong>

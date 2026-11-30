@@ -26,11 +26,8 @@
   min-width: 0;
   font-size: 12px;
 }
-.role-preview-settings select {
-  width: 100%;
-  min-width: 0;
+.role-preview-settings .searchable-select > input {
   min-height: 36px;
-  padding: 7px 10px;
 }
 .role-preview-settings small {
   grid-column: 1 / -1;

@@ -1,3 +1,4 @@
+import { SearchableSelect } from '../components/SearchableSelect';
 import { NumberInput } from '../components/NumberInput';
 import { useState, type FormEvent } from 'react';
 import { guaranteeTypes, type Facility } from '../../shared/domain';
@@ -62,26 +63,28 @@ export function PricingRules({
         <div className="form-grid">
           <label>
             בסיס ימים
-            <select
+            <SearchableSelect
+              label="בסיס ימים"
               disabled={!admin}
               value={basis}
-              onChange={(e) => setBasis(Number(e.target.value) as 360 | 365 | 366)}
+              onValueChange={(selection) => setBasis(Number(selection) as 360 | 365 | 366)}
             >
               <option value="360">360</option>
               <option value="365">365</option>
               {basis === 366 && <option value="366">366 · תנאי קודם</option>}
-            </select>
+            </SearchableSelect>
             <small>שינוי בסיס הימים למנהל מערכת בלבד. עסקאות קיימות שומרות על התמחור שלהן.</small>
           </label>
           <label>
             מדרגת ניצול לפי
-            <select
+            <SearchableSelect
+              label="מדרגת ניצול לפי"
               value={timing}
-              onChange={(e) => setTiming(e.target.value as 'before' | 'after')}
+              onValueChange={(selection) => setTiming(selection as 'before' | 'after')}
             >
               <option value="before">לפני הבקשה</option>
               <option value="after">אחרי הבקשה</option>
-            </select>
+            </SearchableSelect>
           </label>
         </div>
         {rules.map((r, i) => (
@@ -97,21 +100,29 @@ export function PricingRules({
               </label>
               <label>
                 אופן החלה
-                <select value={r.mode} onChange={(e) => change(i, 'mode', e.target.value)}>
+                <SearchableSelect
+                  label="אופן החלה"
+                  value={r.mode}
+                  onValueChange={(selection) => change(i, 'mode', selection)}
+                >
                   <option value="replace">חלופי</option>
                   <option value="add">מצטבר</option>
-                </select>
+                </SearchableSelect>
               </label>
               <label>
                 סוג ערבות
-                <select value={r.type} onChange={(e) => change(i, 'type', e.target.value)}>
+                <SearchableSelect
+                  label="סוג ערבות"
+                  value={r.type}
+                  onValueChange={(selection) => change(i, 'type', selection)}
+                >
                   <option value="">כל הסוגים</option>
                   {Object.entries(guaranteeTypes).map(([v, l]) => (
                     <option key={v} value={v}>
                       {l}
                     </option>
                   ))}
-                </select>
+                </SearchableSelect>
               </label>
               {(
                 [

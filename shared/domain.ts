@@ -72,6 +72,7 @@ export interface Fronter {
   name: string;
 }
 export interface Facility {
+  claimHold?: number;
   startsOn?: string | null;
   kind?: 'credit' | 'standalone';
   documentFeeTiers?: DocumentFeeTier[];
@@ -173,6 +174,9 @@ export interface Guarantee {
   createdBy?: string;
   id: string;
   number: string | null;
+  reservedNumber?: string | null;
+  paymentDeferred?: number;
+  capacityException?: 'none' | 'requested' | 'approved';
   externalNumber: string;
   companyId: string;
   companyName: string;
@@ -233,6 +237,7 @@ export interface Alert {
   owner: string;
 }
 export interface Bootstrap {
+  paymentTransferEditable?: boolean;
   vatBps?: number;
   vatSync?: { checkedAt: string; succeeded: number } | null;
   industrySectors?: string[];
@@ -292,6 +297,7 @@ export const requestSchema = z
     industryOther: z.string().max(200).default(''),
     creditClass: z.string().max(100).default(''),
     facilityId: z.string().max(200),
+    capacityExceptionAcknowledged: z.boolean().optional(),
     standaloneTerms: z
       .object({
         annualRateBps: z.number().int().min(0).max(10000),
@@ -415,6 +421,7 @@ export const changeSchema = z.object({
   endsOn: day.optional(),
   releaseOn: day.optional(),
   externalNumber: z.string().max(100).optional(),
+  deferPayment: z.boolean().optional(),
 });
 export type ChangeInput = z.infer<typeof changeSchema>;
 export const dayCount = (start: string, end: string) =>
@@ -505,6 +512,9 @@ export function validateFacility(
   options: { existingGuarantee?: boolean } = {},
 ) {
   return [
+    ...(f.claimHold
+      ? [{ id: 'claimHold', label: 'המסגרת מוקפאת עקב חילוט פתוח', pass: false }]
+      : []),
     {
       id: 'company',
       label: 'חברה מורשית או אושר שיוך חיצוני',
@@ -604,8 +614,12 @@ export function nextStatus(status: Status, action: ChangeInput['action'], role: 
     sendBack: { from: ['approval'], to: 'draft', permission: 'approve' },
     reject: { from: ['approval'], to: 'cancelled', permission: 'approve' },
     approve: { from: ['approval'], to: 'payment', permission: 'approve' },
-    payment: { from: ['payment'], to: 'ready', permission: 'write' },
-    issue: { from: ['ready'], to: 'active', permission: 'write' },
+    payment: {
+      from: ['payment', 'active'],
+      to: status === 'active' ? 'active' : 'ready',
+      permission: 'write',
+    },
+    issue: { from: ['payment', 'ready'], to: 'active', permission: 'write' },
     cancel: {
       from: ['draft', 'approval', 'payment', 'ready'],
       to: 'cancelled',
@@ -631,8 +645,13 @@ export function nextStatus(status: Status, action: ChangeInput['action'], role: 
     throw new Error('אין הרשאה לפעולה במצב הנוכחי');
   return t.to;
 }
-export function availableActions(status: Status, role: Role): ChangeInput['action'][] {
+export function availableActions(
+  status: Status,
+  role: Role,
+  paymentDeferred = false,
+): ChangeInput['action'][] {
   return changeSchema.shape.action.options.filter((action) => {
+    if (status === 'active' && action === 'payment' && !paymentDeferred) return false;
     try {
       nextStatus(status, action, role);
       return true;

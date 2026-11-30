@@ -228,7 +228,12 @@ guarantees.post('/guarantees', async (c) => {
   if (!standalone && ownerId !== f.companyId) deny('המסגרת אינה שייכת ללקוח שנבחר', 422);
   input.ownerId = ownerId;
   input.facilityId = f.id;
-  const failures = validateFacility(input, f!).filter((v) => !v.pass);
+  const checks = validateFacility(input, f);
+  const capacityException =
+    !!input.capacityExceptionAcknowledged &&
+    !standalone &&
+    checks.some((check) => check.id === 'capacity' && !check.pass);
+  const failures = checks.filter((v) => !v.pass && !(v.id === 'capacity' && capacityException));
   if (failures.length) deny(failures.map((v) => v.label).join(' · '), 422);
   const id = crypto.randomUUID();
   const parts =
@@ -320,7 +325,7 @@ guarantees.post('/guarantees', async (c) => {
       ],
       [
         c.env.DB.prepare(
-          `INSERT INTO requests(id,facilityId,companyId,beneficiaryId,fronterId,type,principalMinor,indexedMinor,startsOn,endsOn,releaseOn,claimDays,contractNumber,folderUrl,crmReference,notes,pricing,createdBy,status,ownerId,outsideCompanyAcknowledged,industrySector,industryOther,creditClass,additionalBeneficiaryIds) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'approval',?,?,?,?,?,?)`,
+          `INSERT INTO requests(id,facilityId,companyId,beneficiaryId,fronterId,type,principalMinor,indexedMinor,startsOn,endsOn,releaseOn,claimDays,contractNumber,folderUrl,crmReference,notes,pricing,createdBy,status,ownerId,outsideCompanyAcknowledged,industrySector,industryOther,creditClass,additionalBeneficiaryIds,capacityException) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'approval',?,?,?,?,?,?,?)`,
         ).bind(
           id,
           input.facilityId,
@@ -346,6 +351,7 @@ guarantees.post('/guarantees', async (c) => {
           input.industryOther,
           input.creditClass,
           JSON.stringify(input.additionalBeneficiaryIds ?? []),
+          capacityException ? 'requested' : 'none',
         ),
         ...(initialIndex
           ? [
@@ -442,7 +448,12 @@ guarantees.post('/guarantees/:id/draft', async (c) => {
   if (!f) deny('מסגרת לא נמצאה', 404);
   if (f.kind === 'standalone' && x.principalMinor !== g.principalMinor)
     deny('שינוי סכום עסקה ללא מסגרת מחייב בקשה חדשה', 422);
-  const failures = validateFacility(x, f).filter((v) => !v.pass);
+  const checks = validateFacility(x, f);
+  const capacityException =
+    !!x.capacityExceptionAcknowledged &&
+    f.kind !== 'standalone' &&
+    checks.some((check) => check.id === 'capacity' && !check.pass);
+  const failures = checks.filter((v) => !v.pass && !(v.id === 'capacity' && capacityException));
   if (failures.length) deny(failures.map((v) => v.label).join(' · '), 422);
   const priorFee = g.pricing.manualFee ?? null;
   const manualFee = x.manualFee === undefined ? priorFee : x.manualFee;
@@ -467,7 +478,7 @@ guarantees.post('/guarantees/:id/draft', async (c) => {
       [f.id, f.version, f.activeMinor, f.reservedMinor],
       versionedStatements(c.env.DB, 'requests', id, version, [
         c.env.DB.prepare(
-          'UPDATE requests SET type=?,principalMinor=?,indexedMinor=?,startsOn=?,endsOn=?,releaseOn=?,claimDays=?,contractNumber=?,folderUrl=?,crmReference=?,notes=?,pricing=?,alertOn=?,industrySector=?,industryOther=?,creditClass=?,version=version+1 WHERE id=?',
+          'UPDATE requests SET type=?,principalMinor=?,indexedMinor=?,startsOn=?,endsOn=?,releaseOn=?,claimDays=?,contractNumber=?,folderUrl=?,crmReference=?,notes=?,pricing=?,alertOn=?,industrySector=?,industryOther=?,creditClass=?,capacityException=?,version=version+1 WHERE id=?',
         ).bind(
           x.type,
           x.principalMinor,
@@ -485,6 +496,7 @@ guarantees.post('/guarantees/:id/draft', async (c) => {
           x.industrySector,
           x.industryOther,
           x.creditClass,
+          capacityException ? 'requested' : 'none',
           id,
         ),
         ...(valuation?.parts.length
@@ -548,6 +560,47 @@ guarantees.post('/guarantees/:id/manual-fee', async (c) => {
   );
   return c.json({ pricing });
 });
+guarantees.post('/guarantees/:id/reserve-number', async (c) => {
+  const user = c.get('user'),
+    db = c.env.DB,
+    id = c.req.param('id');
+  requirePermission(user, 'write');
+  const { version } = z.object({ version: z.number().int().positive() }).parse(await c.req.json());
+  const g = await getGuarantee(db, id);
+  if (!g) deny('הערבות לא נמצאה', 404);
+  if (g.number || g.reservedNumber) return c.json({ number: g.number ?? g.reservedNumber });
+  const workflow = await getWorkflowChecklist(db, g, await getReviewState(db, id));
+  if (
+    !['payment', 'ready'].includes(g.status) ||
+    workflow.items.some((item) => !item.done && !item.optional && item.id !== 'evidence')
+  )
+    deny('יש להשלים את בדיקות החובה ואישור הנוסח לפני הקצאת מספר', 422);
+  const missing = 'NOT EXISTS(SELECT 1 FROM guarantee_number_reservations WHERE requestId=?)';
+  await db.batch(
+    versionedStatements(db, 'requests', id, version, [
+      db
+        .prepare(`UPDATE sqlite_sequence SET seq=seq+1 WHERE name='guarantees' AND ${missing}`)
+        .bind(id),
+      db
+        .prepare(
+          `INSERT INTO guarantee_number_reservations(requestId,sequence,number)
+      SELECT r.id,s.seq,COALESCE(json_extract(cfg.value,'$.prefixes.'||r.type),'BG')
+      ||'-'||printf('%0*d',json_extract(cfg.value,'$.digits'),s.seq)
+      FROM requests r JOIN system_settings cfg ON cfg.key='numbering' JOIN sqlite_sequence s ON s.name='guarantees'
+      WHERE r.id=? AND ${missing}`,
+        )
+        .bind(id, id),
+      eventStatement(db, {
+        entityType: 'guarantee',
+        entityId: id,
+        actor: user.id,
+        action: 'הקצאת מספר לפני הנפקה',
+        reason: 'מספר למסמך הערבות',
+      }),
+    ]),
+  );
+  return c.json({ number: (await getGuarantee(db, id))?.reservedNumber });
+});
 guarantees.post('/guarantees/:id/actions', async (c) => {
   const user = c.get('user');
   const input = changeSchema.parse(await c.req.json());
@@ -558,6 +611,10 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
   if (g.version !== input.version) deny('הרשומה השתנתה. יש לרענן ולנסות שוב.', 409);
   if (input.action === 'amend')
     deny('שינוי סכום / תקופה מתבצע בבקשת שינוי נפרדת בלשונית שינויים והחזרה', 422);
+  if (input.action === 'payment' && g.status === 'active' && !g.paymentDeferred)
+    deny('כבר תועד תשלום לערבות זו', 422);
+  if (input.action === 'issue' && g.status === 'payment' && !input.deferPayment)
+    deny('יש לאשר במפורש הנפקה לפני תיעוד תשלום', 422);
   let status;
   try {
     status = nextStatus(g.status, input.action, user.role);
@@ -571,6 +628,7 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
     deny('אישור הבקשה נדרש ממשתמש אחר מיוצר הבקשה', 403);
   if (
     ['approve', 'payment', 'issue'].includes(input.action) &&
+    g.status !== 'active' &&
     !(await getReviewReadiness(c.env.DB, id))?.ready
   )
     deny('יש להשלים את כל הבדיקות שנבחרו, לתנאים ולנוסח הנוכחיים, לפני מעבר לתשלום', 422);
@@ -596,12 +654,30 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
   let committeeReviewReference = g.committeeReviewReference ?? '';
   let committeeApprovalId = g.committeeApprovalId ?? null;
   let checks: ReturnType<typeof validateFacility> | undefined;
+  let capacityExceptionState = g.capacityException ?? 'none';
   if (['submit', 'approve', 'issue', 'reviewCommittee'].includes(input.action)) {
     const f = await getFacility(c.env.DB, g.facilityId);
     if (!f) deny('מסגרת לא נמצאה', 404);
     const parsed = requestSchema.parse(g);
-    checks = validateFacility(parsed, f, g.status === 'draft' ? 0 : g.principalMinor);
-    const failures = checks.filter((v) => !v.pass);
+    checks = validateFacility(
+      parsed,
+      f,
+      g.status === 'draft' || capacityExceptionState === 'requested' ? 0 : g.principalMinor,
+    );
+    if (input.action === 'approve' && capacityExceptionState === 'requested') {
+      requirePermission(user, 'sensitive');
+      if (!input.reference.trim()) deny('נדרשת אסמכתה לאישור חריגה מהקפסיטי', 422);
+      capacityExceptionState = 'approved';
+    }
+    const failures = checks.filter(
+      (v) =>
+        !v.pass &&
+        !(
+          v.id === 'capacity' &&
+          (capacityExceptionState === 'approved' ||
+            (capacityExceptionState === 'requested' && input.action !== 'issue'))
+        ),
+    );
     if (failures.length) deny(failures.map((v) => v.label).join(' · '), 422);
     const committee = f.committeeRequired ? f.committee : null;
     if (committeeApprovalId !== committee?.id) committeeReviewReference = '';
@@ -635,6 +711,13 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
       input.action === 'approve' ? user.id : input.action === 'sendBack' ? null : g.approvedBy,
     paymentReference:
       input.action === 'payment' ? input.reference || input.reason : g.paymentReference,
+    paymentDeferred:
+      input.action === 'issue' && g.status === 'payment'
+        ? 1
+        : input.action === 'payment'
+          ? 0
+          : (g.paymentDeferred ?? 0),
+    capacityException: capacityExceptionState,
     version: g.version + 1,
     committeeApprovalId,
     committeeReviewReference,
@@ -667,7 +750,7 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
         ]
       : []),
     c.env.DB.prepare(
-      `UPDATE requests SET status=?,principalMinor=?,indexedMinor=?,endsOn=?,releaseOn=?,releasedAt=?,externalNumber=?,approvedBy=?,paymentReference=?,committeeApprovalId=?,committeeReviewReference=?,version=version+1 WHERE id=? AND version=?`,
+      `UPDATE requests SET status=?,principalMinor=?,indexedMinor=?,endsOn=?,releaseOn=?,releasedAt=?,externalNumber=?,approvedBy=?,paymentReference=?,paymentDeferred=?,capacityException=?,committeeApprovalId=?,committeeReviewReference=?,version=version+1 WHERE id=? AND version=?`,
     ).bind(
       status!,
       g.principalMinor,
@@ -678,6 +761,8 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
       externalNumber,
       after.approvedBy,
       after.paymentReference,
+      after.paymentDeferred,
+      after.capacityException,
       committeeApprovalId,
       committeeReviewReference,
       id,

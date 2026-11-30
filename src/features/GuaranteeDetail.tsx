@@ -1,4 +1,5 @@
-import { WorkflowChecklist } from './WorkflowChecklist';
+import { SearchableSelect } from '../components/SearchableSelect';
+import { WorkflowChecklist, nextWorkflowCheck } from './WorkflowChecklist';
 import type {
   WorkflowCheck,
   WorkflowChecklist as Checklist,
@@ -34,6 +35,7 @@ import { GuaranteeAgent } from './AgentCommissions';
 import { NewGuarantee } from './NewGuarantee';
 import { CustomerCredit } from './CustomerCredit';
 import { ManualFeeForm } from './ManualFeeForm';
+import { ClaimRecovery } from './ClaimRecovery';
 import { isReleaseAction, releaseEligibleOn } from '../../shared/release';
 import { today } from '../../shared/domain';
 const workflowActions: Record<string, ChangeInput['action']> = {
@@ -83,10 +85,35 @@ export function GuaranteeDetail({
     'history',
   ]);
   const [action, setAction] = useState<ChangeInput['action']>();
-  const actionForm = useRef<HTMLFormElement>(null);
+  const detailBody = useRef<HTMLDivElement>(null);
+  const [destination, setDestination] = useState<{ id: string }>();
   useEffect(() => {
-    if (action) actionForm.current?.scrollIntoView({ block: 'nearest' });
-  }, [action]);
+    const body = detailBody.current;
+    if (!body || !destination) return;
+    let lastTarget: HTMLElement | undefined;
+    function focusTarget() {
+      const targets = body!.querySelectorAll<HTMLElement>(
+        `[data-workflow-target="${destination!.id}"]`,
+      );
+      const target =
+        Array.from(targets).find((node) => node instanceof HTMLFormElement) ??
+        targets[targets.length - 1];
+      if (!target || target === lastTarget) return;
+      lastTarget = target;
+      for (
+        let parent = target.parentElement;
+        parent && parent !== body;
+        parent = parent.parentElement
+      )
+        if (parent instanceof HTMLDetailsElement) parent.open = true;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'start', behavior: 'instant' });
+    }
+    focusTarget();
+    const observer = new MutationObserver(focusTarget);
+    observer.observe(body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [destination, tab, loading]);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [editingDraft, setEditingDraft] = useState(false);
@@ -95,20 +122,39 @@ export function GuaranteeDetail({
   const facility = bootstrap.facilities.find((f) => f.id === g?.facilityId);
   const restrictions = facility?.committeeRequired ? facility.committee?.restrictions : '';
   const actions = g
-    ? availableActions(g.status, role).filter(
+    ? availableActions(g.status, role, !!g.paymentDeferred).filter(
         (a) =>
           (!['approve', 'reject', 'sendBack'].includes(a) ||
             canReviewRecord(bootstrap.user, g.createdBy)) &&
           (a !== 'approve' || !restrictions || can(role, 'sensitive')) &&
+          (a !== 'approve' || g.capacityException !== 'requested' || can(role, 'sensitive')) &&
           (a !== 'reviewCommittee' || !!facility?.committeeRequired) &&
           a !== 'amend',
       )
     : [];
-  const next = actions.find((a) => ['submit', 'approve', 'payment', 'issue'].includes(a));
-  const additional = actions.filter((a) => a !== next);
-  function openAction(wanted: ChangeInput['action']) {
+  const next = actions.find(
+    (a) =>
+      ['submit', 'approve', 'payment', 'issue'].includes(a) &&
+      (a !== 'payment' || g?.status !== 'active' || g.paymentDeferred),
+  );
+  const additional = actions.filter((a) => a !== next && a !== 'issue' && a !== 'payment');
+  const priority = g ? (nextWorkflowItems[g.status] ?? []) : [];
+  const nextCheck = data && nextWorkflowCheck(data.workflow, priority);
+  const nextTab = data?.workflow.readyToIssue
+    ? 'issuance'
+    : nextCheck?.target === 'action'
+      ? 'workflow'
+      : nextCheck?.target;
+  function openTab(tabName: string, target?: string) {
+    setAction(undefined);
+    setDestination(target ? { id: target } : undefined);
+    setTab(tabName);
+  }
+  function openAction(wanted: ChangeInput['action'], actionTab?: string) {
+    if (actionTab) setTab(actionTab);
     setAction(wanted);
     setActionError('');
+    setDestination({ id: 'action' });
   }
   const canOpenCheck = (item: WorkflowCheck) =>
     item.target !== 'action' ||
@@ -117,9 +163,12 @@ export function GuaranteeDetail({
   function openCheck(item: WorkflowCheck) {
     if (!g || !canOpenCheck(item)) return;
     if (item.target === 'facility')
-      updateView({ guarantee: undefined, facility: g.facilityId }, 'push');
+      updateView(
+        { guarantee: undefined, facility: g.facilityId, 'facility.tab': 'conditions' },
+        'push',
+      );
     else if (item.target === 'action') openAction(workflowActions[item.id]);
-    else setTab(item.target);
+    else openTab(item.target, item.id);
   }
   async function saveAction(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -133,6 +182,7 @@ export function GuaranteeDetail({
         action,
         reason: form.get('reason'),
         reference: form.get('reference') ?? '',
+        deferPayment: form.get('deferPayment') === 'on',
         ...(action === 'external' ? { externalNumber: form.get('externalNumber') } : {}),
       });
       setAction(undefined);
@@ -174,6 +224,11 @@ export function GuaranteeDetail({
                 <span>סכום הערבות</span>
                 <strong>{money(g.principalMinor)}</strong>
                 <small>{g.beneficiaryName}</small>
+                {!g.number && g.reservedNumber && (
+                  <small>
+                    מספר שמור להנפקה: <bdi>{g.reservedNumber}</bdi>
+                  </small>
+                )}
               </div>
               <Badge status={g.status} />
               <div className="detail-end">
@@ -184,11 +239,36 @@ export function GuaranteeDetail({
             <div className="detail-progress">
               <Progress status={g.status} full />
             </div>
-            {g.number && can(role, 'write') && (
-              <div className="request-reuse">
-                <button type="button" className="button secondary" onClick={() => onReuse(g)}>
-                  בקשה חדשה על בסיס ערבות זו
-                </button>
+            {((g.number && can(role, 'write')) || additional.length > 0) && (
+              <div className="detail-tools button-group">
+                {g.number && can(role, 'write') && (
+                  <button type="button" className="button secondary" onClick={() => onReuse(g)}>
+                    בקשה חדשה על בסיס ערבות זו
+                  </button>
+                )}
+                {additional.length > 0 && (
+                  <SearchableSelect
+                    label="פעולות נוספות"
+                    value=""
+                    onValueChange={(selection) => {
+                      if (selection) openAction(selection as ChangeInput['action']);
+                    }}
+                  >
+                    <option value="">פעולות נוספות</option>
+                    {additional.map((a) => (
+                      <option
+                        key={a}
+                        value={a}
+                        disabled={isReleaseAction(a) && today() < releaseEligibleOn(g)}
+                      >
+                        {actionLabels[a as ChangeInput['action']]}
+                        {isReleaseAction(a) && today() < releaseEligibleOn(g)
+                          ? ` — החל מ־${date(releaseEligibleOn(g))}`
+                          : ''}
+                      </option>
+                    ))}
+                  </SearchableSelect>
+                )}
               </div>
             )}
             <div className="tabs">
@@ -204,39 +284,93 @@ export function GuaranteeDetail({
                 ['changes', 'שינויים והחזרה'],
                 ['history', 'היסטוריית פעולות'],
               ].map(([k, label]) => (
-                <button className={tab === k ? 'active' : ''} key={k} onClick={() => setTab(k)}>
+                <button
+                  className={[
+                    tab === k ? 'active' : '',
+                    nextTab === k ? 'next-workflow-tab' : '',
+                  ].join(' ')}
+                  aria-current={tab === k ? 'page' : undefined}
+                  key={k}
+                  onClick={() => openTab(k)}
+                >
                   {label}
                 </button>
               ))}
             </div>
-            <div className="modal-body detail-body">
+            <div className="modal-body detail-body" ref={detailBody}>
               <ErrorBox message={actionError} />
+              {g.capacityException === 'requested' && (
+                <p className="info-box">חריגה מהקפסיטי הפנוי · ממתינה לאישור מנהל</p>
+              )}
+              {!!g.paymentDeferred && (
+                <p className="info-box" role="status">
+                  הערבות הונפקה וממתינה לתיעוד תשלום.
+                  {can(role, 'write') && (
+                    <button
+                      type="button"
+                      className="button secondary"
+                      onClick={() => openAction('payment')}
+                    >
+                      קליטת תשלום
+                    </button>
+                  )}
+                </p>
+              )}
+              {g.status === 'claimed' && tab === 'workflow' && (
+                <>
+                  <div className="info-box inline-actions">
+                    <span>
+                      המסגרת מוקפאת עקב חילוט פתוח. שחרור אפשרי באישור מנהל החל מ־
+                      {date(releaseEligibleOn(g))}.
+                    </span>
+                    {actions.includes('settleClaim') && (
+                      <button
+                        type="button"
+                        className="button secondary"
+                        disabled={today() < releaseEligibleOn(g)}
+                        onClick={() => openAction('settleClaim')}
+                      >
+                        אישור שחרור מסגרת
+                      </button>
+                    )}
+                  </div>
+                  <ClaimRecovery
+                    g={g}
+                    revision={revision}
+                    editable={can(role, 'sensitive')}
+                    onChanged={onChanged}
+                  />
+                </>
+              )}
               {tab === 'workflow' && (
                 <WorkflowChecklist
                   checklist={data!.workflow}
-                  priority={nextWorkflowItems[g.status] ?? []}
+                  priority={priority}
                   canOpen={canOpenCheck}
                   onOpen={openCheck}
                   onIssue={
-                    next === 'issue' && data!.workflow.readyToIssue
-                      ? () => openAction('issue')
+                    actions.includes('issue') && data!.workflow.readyToIssue
+                      ? () => openAction('issue', 'issuance')
                       : undefined
                   }
                 />
               )}
 
               {tab === 'reviews' && (
-                <ReviewPanel
-                  guarantee={g}
-                  user={bootstrap.user}
-                  state={data!.reviews}
-                  onChanged={onChanged}
-                  onDocuments={() => setTab('documents')}
-                  facility={bootstrap.facilities.find((facility) => facility.id === g.facilityId)}
-                  onFacility={() =>
-                    updateView({ guarantee: undefined, facility: g.facilityId }, 'push')
-                  }
-                />
+                <div data-workflow-target="reviews" tabIndex={-1}>
+                  <ReviewPanel
+                    guarantee={g}
+                    user={bootstrap.user}
+                    state={data!.reviews}
+                    onChanged={onChanged}
+                    onDocuments={() => setTab('documents')}
+                    workflowTarget={destination}
+                    facility={bootstrap.facilities.find((facility) => facility.id === g.facilityId)}
+                    onFacility={() =>
+                      updateView({ guarantee: undefined, facility: g.facilityId }, 'push')
+                    }
+                  />
+                </div>
               )}
               {tab !== 'reviews' && !data!.reviews.ready && (
                 <p className="info-box">
@@ -254,6 +388,7 @@ export function GuaranteeDetail({
                   revision={revision}
                   onChanged={onChanged}
                   onDocuments={() => setTab('documents')}
+                  workflowTarget={destination?.id}
                 />
               )}
               {tab === 'agent' && (
@@ -397,10 +532,12 @@ export function GuaranteeDetail({
                     documents={data!.documents}
                     revision={revision}
                     onSaved={onChanged}
+                    workflowTarget={destination}
                   />
                   <DocumentsPanel
                     entityId={id}
                     entityType="guarantee"
+                    requestVersion={g.version}
                     documents={data!.documents}
                     editable={can(role, 'write')}
                     onSaved={onChanged}
@@ -419,7 +556,12 @@ export function GuaranteeDetail({
                 />
               )}
               {action && (
-                <form ref={actionForm} onSubmit={saveAction} className="action-form">
+                <form
+                  onSubmit={saveAction}
+                  className="action-form"
+                  data-workflow-target="action"
+                  tabIndex={-1}
+                >
                   <h3>{actionLabels[action]}</h3>
                   {action === 'payment' && tab !== 'pricing' && (
                     <button
@@ -433,16 +575,22 @@ export function GuaranteeDetail({
                   {restrictions && <p className="form-note">מגבלות ועדה לבדיקה: {restrictions}</p>}
                   {action === 'issue' && (
                     <p className="form-note">
-                      פעולה זו מקצה מספר מערכת ורושמת ערבות כפעילה. היא אינה חותמת או שולחת מסמך
-                      ערבות משפטי.
+                      פעולה זו רושמת את הערבות כפעילה. מספר שהוקצה מראש יישמר בעת ההנפקה.
                     </p>
+                  )}
+                  {action === 'issue' && g.status === 'payment' && (
+                    <label className="check-option">
+                      <input type="checkbox" name="deferPayment" required />
+                      אני מאשר להנפיק כעת ולתעד את התשלום לאחר ההנפקה
+                    </label>
                   )}
                   <div className="form-grid">
                     <Field label="נימוק / תיעוד הפעולה *">
                       <textarea name="reason" required minLength={3} rows={2} />
                     </Field>
                     {(['return', 'claim', 'settleClaim', 'reviewCommittee'].includes(action) ||
-                      (restrictions && action === 'approve')) && (
+                      ((restrictions || g.capacityException === 'requested') &&
+                        action === 'approve')) && (
                       <Field label="מספר אסמכתה *">
                         <input name="reference" required />
                       </Field>
@@ -490,30 +638,44 @@ export function GuaranteeDetail({
                   <ArrowLeft size={16} />
                 </button>
               )}
-              {additional.length > 0 && (
-                <select
-                  aria-label="פעולות נוספות"
-                  value=""
-                  onChange={(e) => {
-                    setAction(e.target.value as ChangeInput['action']);
-                    setActionError('');
-                  }}
-                >
-                  <option value="">פעולות נוספות</option>
-                  {additional.map((a) => (
-                    <option
-                      key={a}
-                      value={a}
-                      disabled={isReleaseAction(a) && today() < releaseEligibleOn(g)}
-                    >
-                      {actionLabels[a as ChangeInput['action']]}
-                      {isReleaseAction(a) && today() < releaseEligibleOn(g)
-                        ? ` — החל מ־${date(releaseEligibleOn(g))}`
-                        : ''}
-                    </option>
-                  ))}
-                </select>
-              )}
+              {g.status === 'payment' &&
+                actions.includes('issue') &&
+                data!.workflow.readyToIssue && (
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => openAction('issue')}
+                  >
+                    הנפקה לפני תיעוד תשלום
+                  </button>
+                )}
+              {!g.reservedNumber &&
+                actions.includes('issue') &&
+                !data!.workflow.items.some(
+                  (item) => !item.done && !item.optional && item.id !== 'evidence',
+                ) && (
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setActionError('');
+                      try {
+                        await api(`/guarantees/${encodeURIComponent(id)}/reserve-number`, {
+                          version: g.version,
+                        });
+                        onChanged();
+                      } catch (e) {
+                        setActionError((e as Error).message);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    הקצאת מספר לערבות
+                  </button>
+                )}
               <small>כל פעולה נשמרת בהיסטוריית הערבות</small>
             </footer>
           </>

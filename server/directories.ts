@@ -10,6 +10,45 @@ const fronterTerms = {
   documentFeeMinor: z.number().int().nonnegative().default(0),
 };
 export const directories = new Hono<{ Bindings: Env; Variables: { user: User } }>();
+directories.get('/companies/registry-lookup', async (c) => {
+  requirePermission(c.get('user'), 'write');
+  const registration = companySchema.shape.registration.parse(c.req.query('registration'));
+  const url = new URL('https://data.gov.il/api/3/action/datastore_search');
+  url.search = new URLSearchParams({
+    resource_id: 'f004176c-b85f-4542-8901-7b3176f9a054',
+    filters: JSON.stringify({ 'מספר חברה': registration }),
+    limit: '1',
+  }).toString();
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(5000),
+      headers: { Accept: 'application/json' },
+    });
+    if (!response.ok) throw new Error('Registry request failed');
+    const payload = z
+      .object({
+        success: z.literal(true),
+        result: z.object({
+          records: z.array(
+            z.object({
+              'מספר חברה': z.coerce.string(),
+              'שם חברה': z.string(),
+              'סטטוס חברה': z.string().nullish(),
+            }),
+          ),
+        }),
+      })
+      .parse(await response.json());
+    const match = payload.result.records.find((r) => r['מספר חברה'] === registration);
+    return c.json(
+      match
+        ? { status: 'found', name: match['שם חברה'], companyStatus: match['סטטוס חברה'] }
+        : { status: 'notFound' },
+    );
+  } catch {
+    return c.json({ status: 'unavailable' });
+  }
+});
 for (const kind of ['companies', 'beneficiaries'] as const) {
   directories.post(`/${kind}/:id`, async (c) => {
     if (!can(c.get('user').role, 'write'))

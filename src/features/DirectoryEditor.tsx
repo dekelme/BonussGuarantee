@@ -1,3 +1,5 @@
+import { SearchableSelect } from '../components/SearchableSelect';
+import { CompanyRegistrationField } from '../components/CompanyRegistrationField';
 import { useState, type FormEvent } from 'react';
 import type { Bootstrap, Company, Beneficiary } from '../../shared/domain';
 import { api } from '../lib/api';
@@ -48,9 +50,13 @@ export function DirectoryEditor({
             <Field label="שם">
               <input name="name" defaultValue={record.name} required />
             </Field>
-            <Field label={company ? 'ח.פ.' : 'מזהה'}>
-              <input name="registration" defaultValue={record.registration} required={company} />
-            </Field>
+            {company ? (
+              <CompanyRegistrationField initial={record.registration} />
+            ) : (
+              <Field label="מזהה">
+                <input name="registration" defaultValue={record.registration} />
+              </Field>
+            )}
             {company ? (
               <>
                 <Field label="קבוצה">
@@ -60,26 +66,30 @@ export function DirectoryEditor({
                   <input name="industry" defaultValue={record.industry} required />
                 </Field>
                 <Field label="חברת אם">
-                  <select name="parentId" defaultValue={record.parentId ?? ''}>
+                  <SearchableSelect
+                    label="חברת אם"
+                    name="parentId"
+                    defaultValue={record.parentId ?? ''}
+                  >
                     <option value="">ללא</option>
                     {bootstrap.companies
                       .filter((c) => c.id !== record.id)
                       .map((c) => (
-                        <option key={c.id} value={c.id}>
+                        <option key={c.id} value={c.id} data-search={c.registration}>
                           {c.name}
                         </option>
                       ))}
-                  </select>
+                  </SearchableSelect>
                 </Field>
               </>
             ) : (
               <>
                 <Field label="סוג מוטב">
-                  <select name="kind" defaultValue={record.kind}>
+                  <SearchableSelect label="סוג מוטב" name="kind" defaultValue={record.kind}>
                     <option value="private">פרטי</option>
                     <option value="government">ממשלתי</option>
                     <option value="other">אחר</option>
-                  </select>
+                  </SearchableSelect>
                 </Field>
                 <Field label="כתובת">
                   <input name="address" defaultValue={record.address} />

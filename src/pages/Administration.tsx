@@ -1,3 +1,4 @@
+import { SearchableSelect } from '../components/SearchableSelect';
 import { useQueryState } from '../lib/query-state';
 import { useState, type FormEvent } from 'react';
 import { Plus, Pencil, KeyRound, Trash2 } from 'lucide-react';
@@ -8,6 +9,7 @@ import { PasswordInput } from '../components/PasswordInput';
 import { SecurityLog, Numbering } from './SystemRegisters';
 import { RolePreviewSettings } from '../features/role-preview/RolePreview';
 import { IndustrySectors } from '../features/IndustrySectors';
+import { PaymentTransferSettings } from '../features/PaymentTransferSettings';
 type Account = User & {
   active: number;
   lastSeenAt: string;
@@ -37,6 +39,7 @@ export function Administration({
       'security',
       'numbering',
       'sectors',
+      'transfer',
     ]);
   const admin = bootstrap.user.role === 'admin';
   function refreshUsers() {
@@ -53,6 +56,11 @@ export function Administration({
       </div>
       <RolePreviewSettings />
       <div className="tabs">
+        {bootstrap.paymentTransferEditable && (
+          <button className={tab === 'transfer' ? 'active' : ''} onClick={() => setTab('transfer')}>
+            פרטי העברה
+          </button>
+        )}
         {can(bootstrap.user.role, 'sensitive') && (
           <button className={tab === 'sectors' ? 'active' : ''} onClick={() => setTab('sectors')}>
             ענפי משק
@@ -83,7 +91,9 @@ export function Administration({
           הסיסמה שלי
         </button>
       </div>
-      {tab === 'sectors' && can(bootstrap.user.role, 'sensitive') ? (
+      {tab === 'transfer' && bootstrap.paymentTransferEditable ? (
+        <PaymentTransferSettings />
+      ) : tab === 'sectors' && can(bootstrap.user.role, 'sensitive') ? (
         <IndustrySectors onChanged={onChanged} />
       ) : tab === 'numbering' && admin ? (
         <Numbering />
@@ -442,13 +452,17 @@ function UserForm({
           </label>
           <label>
             תפקיד
-            <select value={role} onChange={(e) => setRole(e.target.value as User['role'])}>
+            <SearchableSelect
+              label="תפקיד"
+              value={role}
+              onValueChange={(selection) => setRole(selection as User['role'])}
+            >
               {Object.entries(roleLabels).map(([v, l]) => (
                 <option key={v} value={v}>
                   {l}
                 </option>
               ))}
-            </select>
+            </SearchableSelect>
           </label>
           {!u && (
             <label>

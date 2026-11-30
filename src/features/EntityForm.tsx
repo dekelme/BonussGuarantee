@@ -4,7 +4,9 @@ import type { Bootstrap, Company } from '../../shared/domain';
 import { companySchema, guaranteeTypes, today } from '../../shared/domain';
 import { MoneyInput } from '../components/MoneyInput';
 import { CompanySelection } from '../components/CompanySelection';
-import { api } from '../lib/api';
+import { api, useApi } from '../lib/api';
+import { SearchableSelect } from '../components/SearchableSelect';
+import { CompanyRegistrationField } from '../components/CompanyRegistrationField';
 import { Modal, Field, ErrorBox } from '../components/ui';
 import { initialVatBps, vatStatusText } from '../../shared/vat';
 export type EntityKind = 'companies' | 'beneficiaries' | 'facilities';
@@ -24,6 +26,10 @@ export function EntityForm({
   const [companies, setCompanies] = useState(bootstrap.companies);
   const [addingCompany, setAddingCompany] = useState(false);
   const [primaryId, setPrimaryId] = useState('');
+  const [agentId, setAgentId] = useState('');
+  const agentOptions = useApi<{ id: string; name: string }[]>(
+    kind === 'facilities' ? '/agents/options?active=true' : null,
+  );
   const [startsOn, setStartsOn] = useState(today());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -69,6 +75,15 @@ export function EntityForm({
         minDocumentFeeMinor: Math.round(num('minDocFee') * 100),
         allowedTypes: f.getAll('types'),
         committeeRequired: f.has('committeeRequired') ? 1 : 0,
+        ...(agentId
+          ? {
+              agentEligibility: {
+                agentId,
+                startsOn: val('agentStartsOn'),
+                endsOn: val('agentEndsOn'),
+              },
+            }
+          : {}),
       };
     try {
       const result = await api<{ id: string }>(`/${kind}`, data);
@@ -96,9 +111,7 @@ export function EntityForm({
               </Field>
               {kind === 'companies' && (
                 <>
-                  <Field label="ח.פ. *">
-                    <input name="registration" required pattern="[0-9]{9}" maxLength={9} />
-                  </Field>
+                  <CompanyRegistrationField />
                   <Field label="קבוצה *">
                     <input name="groupName" required />
                   </Field>
@@ -106,25 +119,25 @@ export function EntityForm({
                     <input name="industry" required />
                   </Field>
                   <Field label="חברת אם">
-                    <select name="parentId">
+                    <SearchableSelect label="חברת אם" name="parentId">
                       <option value="">ללא</option>
                       {companies.map((c) => (
-                        <option key={c.id} value={c.id}>
+                        <option key={c.id} value={c.id} data-search={c.registration}>
                           {c.name}
                         </option>
                       ))}
-                    </select>
+                    </SearchableSelect>
                   </Field>
                 </>
               )}
               {kind === 'beneficiaries' && (
                 <>
                   <Field label="סוג מוטב">
-                    <select name="kind">
+                    <SearchableSelect label="סוג מוטב" name="kind">
                       <option value="government">ממשלתי</option>
                       <option value="private">פרטי</option>
                       <option value="other">אחר</option>
-                    </select>
+                    </SearchableSelect>
                   </Field>
                   <Field label="מספר מזהה">
                     <input name="registration" />
@@ -146,19 +159,20 @@ export function EntityForm({
                     </button>
                   </div>
                   <Field label="חברה ראשית *">
-                    <select
+                    <SearchableSelect
+                      label="חברה ראשית *"
                       name="companyId"
                       value={primaryId}
-                      onChange={(e) => setPrimaryId(e.target.value)}
+                      onValueChange={(nextValue) => setPrimaryId(nextValue)}
                       required
                     >
                       <option value="">בחירה</option>
                       {companies.map((c) => (
-                        <option key={c.id} value={c.id}>
+                        <option key={c.id} value={c.id} data-search={c.registration}>
                           {c.name}
                         </option>
                       ))}
-                    </select>
+                    </SearchableSelect>
                   </Field>
                   <Field label="סכום מסגרת בש״ח *">
                     <MoneyInput name="limit" required min="1" />
@@ -182,6 +196,31 @@ export function EntityForm({
                   <Field label="תוקף המסגרת *">
                     <input name="expiresOn" required type="date" min={today()} />
                   </Field>
+                  <Field label="סוכן משויך (רשות)">
+                    <SearchableSelect
+                      label="סוכן משויך"
+                      value={agentId}
+                      onValueChange={(nextValue) => setAgentId(nextValue)}
+                    >
+                      <option value="">ללא סוכן</option>
+                      {agentOptions.data?.map((agent) => (
+                        <option key={agent.id} value={agent.id}>
+                          {agent.name}
+                        </option>
+                      ))}
+                    </SearchableSelect>
+                    <ErrorBox message={agentOptions.error} />
+                  </Field>
+                  {agentId && (
+                    <>
+                      <Field label="תחילת זכאות לעמלה">
+                        <input name="agentStartsOn" type="date" defaultValue={startsOn} required />
+                      </Field>
+                      <Field label="סיום זכאות לעמלה">
+                        <input name="agentEndsOn" type="date" required />
+                      </Field>
+                    </>
+                  )}
                   <label className="check-option">
                     <input name="committeeRequired" type="checkbox" />
                     נדרש אישור ועדה לפני שריון והנפקה

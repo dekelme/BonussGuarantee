@@ -1,3 +1,4 @@
+import { SearchableSelect } from '../components/SearchableSelect';
 import { ResourceReference } from '../components/ResourceReference';
 import { useState, type FormEvent } from 'react';
 import {
@@ -19,6 +20,7 @@ export function IssuancePanel({
   revision,
   onChanged,
   onDocuments,
+  workflowTarget,
 }: {
   guarantee: Guarantee;
   documents: DocumentLink[];
@@ -26,6 +28,7 @@ export function IssuancePanel({
   revision: number;
   onChanged: () => void;
   onDocuments: () => void;
+  workflowTarget?: string;
 }) {
   const { data, loading, error } = useApi<{
     readiness: IssuanceReadiness;
@@ -75,10 +78,20 @@ export function IssuancePanel({
   if (error || !state) return <ErrorBox message={error || 'לא ניתן לטעון את מצב ההנפקה'} />;
   return (
     <>
-      <p className="form-note">
+      <p className="form-note" data-workflow-target={workflowTarget} tabIndex={-1}>
         טיוטת הערבות ניתנת להפקה בלשונית מסמכים. הלקוח מאשר את הנוסח בחתימה, והמסמך המחייב נחתם מחוץ
         למערכת בידי הגורם המנפיק. כאן מתעדים את בדיקת הנוסח ואת המסמך הסופי החתום.
       </p>
+      {can(user.role, 'documents') && (
+        <a
+          className="button secondary"
+          href={`/api/guarantees/${encodeURIComponent(g.id)}/signer-checklist`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          תדפיס בדיקות לחותם
+        </a>
+      )}
       <dl className="details-grid">
         <div>
           <dt>גרסת הנוסח האחרונה</dt>
@@ -127,14 +140,19 @@ export function IssuancePanel({
         </p>
       )}
       {canReview && (
-        <form className="record-form" onSubmit={(e) => save(e, 'wording-review')}>
+        <form
+          className="record-form"
+          data-workflow-target="wording"
+          tabIndex={-1}
+          onSubmit={(e) => save(e, 'wording-review')}
+        >
           <h3>בדיקת הנוסח האחרון</h3>
           <div className="form-grid">
             <Field label="החלטה">
-              <select name="decision">
+              <SearchableSelect label="החלטה" name="decision">
                 <option value="approved">אישור הנוסח</option>
                 <option value="rejected">דחיית הנוסח</option>
-              </select>
+              </SearchableSelect>
             </Field>
             <ReviewFields />
           </div>
@@ -144,11 +162,16 @@ export function IssuancePanel({
         </form>
       )}
       {g.status === 'ready' && !!state.wordingApproved && can(user.role, 'write') && (
-        <form className="record-form" onSubmit={(e) => save(e, 'issuance-evidence')}>
+        <form
+          className="record-form"
+          data-workflow-target="evidence"
+          tabIndex={-1}
+          onSubmit={(e) => save(e, 'issuance-evidence')}
+        >
           <h3>{g.fronterId ? 'אימות המסמך החתום אצל הפרונטר' : 'אימות מסמך סופי (אופציונלי)'}</h3>
           <div className="form-grid">
             <Field label="מסמך ערבות סופית">
-              <select name="documentId" required defaultValue="">
+              <SearchableSelect label="מסמך ערבות סופית" name="documentId" required defaultValue="">
                 <option value="" disabled>
                   בחירת מסמך מקושר
                 </option>
@@ -159,7 +182,7 @@ export function IssuancePanel({
                       {d.name} · גרסה {d.version}
                     </option>
                   ))}
-              </select>
+              </SearchableSelect>
             </Field>
             <ReviewFields />
           </div>

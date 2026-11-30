@@ -132,6 +132,7 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
 }
 .text-button {
   font-size: 12px;
@@ -673,10 +674,11 @@ tbody tr:hover {
   align-items: center;
   gap: 8px;
 }
-.runoff-summary select {
-  width: auto;
-  padding: 5px 8px;
-  font-size: 12px;
+.runoff-summary .searchable-select {
+  width: 108px;
+}
+.runoff-summary .searchable-select input {
+  min-height: 34px;
 }
 .runoff-summary strong {
   color: #315969;
@@ -825,8 +827,7 @@ tbody tr:hover {
 .search-field input::placeholder {
   color: #a2aeb8;
 }
-select,
-input,
+input:where(:not([type='checkbox'], [type='radio'], [type='hidden'])),
 textarea {
   border: 1px solid #e0e7ec;
   border-radius: 7px;
@@ -836,8 +837,13 @@ textarea {
   font-size: 12px;
   min-height: 39px;
 }
-select {
-  padding-left: 25px;
+input:is([type='checkbox'], [type='radio']) {
+  inline-size: 16px;
+  block-size: 16px;
+  min-block-size: 0;
+  flex: none;
+  margin: 0;
+  accent-color: #287e91;
 }
 textarea {
   resize: vertical;
@@ -845,10 +851,6 @@ textarea {
 input:read-only {
   background: #f7f9fa;
   color: #8195a2;
-}
-.filter-toolbar select {
-  font-size: 10px;
-  max-width: 185px;
 }
 .filter-toolbar > .segmented {
   margin-right: auto;
@@ -918,6 +920,10 @@ input:read-only {
   font-size: 10px;
   color: #b494a4;
   margin-bottom: 23px;
+}
+.guarantee-card .card-indexed {
+  color: #6c535f;
+  margin: -3px 0 7px;
 }
 .guarantee-card .workflow-track .done b {
   background: #daa1b8;
@@ -1284,6 +1290,17 @@ input:read-only {
   padding: 17px;
   font-size: 12px;
   color: #b3bec7;
+  flex-shrink: 0;
+}
+.request-wizard > .modal-footer {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.request-wizard > .modal-footer > .error {
+  flex-basis: 100%;
+  max-block-size: 88px;
+  overflow: auto;
+  margin: 0;
 }
 .form-steps span {
   display: flex;
@@ -1307,7 +1324,7 @@ input:read-only {
 }
 .form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
 }
 .field {
@@ -1318,11 +1335,10 @@ input:read-only {
   text-align: right;
 }
 .field > span {
-  font-size: 11px;
+  font-size: 12px;
   color: #778e9d;
 }
-.field input,
-.field select,
+.field input:where(:not([type='checkbox'], [type='radio'], [type='hidden'])),
 .field textarea {
   width: 100%;
   font-size: 12px;
@@ -1330,8 +1346,8 @@ input:read-only {
   min-height: 41px;
 }
 .field small {
-  font-size: 9px;
-  color: #a0b1bc;
+  font-size: 11px;
+  color: var(--muted);
   line-height: 1.6;
 }
 .full-width {
@@ -1520,6 +1536,7 @@ input:read-only {
 .tabs {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 21px;
   border-bottom: 1px solid var(--border);
   padding: 0 28px;
@@ -1529,7 +1546,8 @@ input:read-only {
   font-size: 11px;
   color: #a4b1bb;
   position: relative;
-  white-space: nowrap;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
 }
 .tabs button.active {
   color: #328ea8;
@@ -1574,6 +1592,7 @@ input:read-only {
 .detail-footer {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 18px 28px;
   border-top: 1px solid var(--border);
@@ -1585,9 +1604,6 @@ input:read-only {
   font-size: 9px;
   color: #a4b2bd;
   margin-right: auto;
-}
-.detail-footer select {
-  font-size: 10px;
 }
 .document-link {
   display: flex;
@@ -1897,9 +1913,6 @@ pre {
   .page-heading {
     align-items: flex-start;
   }
-  .page-heading .button-group {
-    flex-direction: column;
-  }
 }
 @media (max-width: 760px) {
   .sidebar.open {
@@ -1978,11 +1991,6 @@ pre {
   .filter-toolbar .search-field {
     min-width: 100%;
   }
-  .filter-toolbar select {
-    max-width: calc(50% - 5px);
-    font-size: 10px;
-    flex: 1;
-  }
   .filter-toolbar > .segmented {
     margin-right: 0;
   }
@@ -2060,8 +2068,7 @@ pre {
   }
   .tabs {
     padding: 0 18px;
-    gap: 18px;
-    overflow-x: auto;
+    gap: 6px;
   }
   .tabs button {
     font-size: 10px;
@@ -2187,6 +2194,104 @@ pre {
 .workflow-checklist li > svg {
   flex-shrink: 0;
 }
+.detail-body [data-workflow-target] {
+  scroll-margin-block: 12px;
+}
+.detail-body [data-workflow-target]:focus-visible {
+  outline: 2px solid #74bdcc;
+  outline-offset: 2px;
+}
+.tabs > button.next-workflow-tab {
+  background: #e0f3f7;
+  color: #245e6e;
+  font-weight: 600;
+}
+.searchable-select {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.searchable-select > input[type='text'] {
+  width: 100%;
+  padding-inline-end: 34px;
+  text-overflow: ellipsis;
+}
+.searchable-select > input::placeholder {
+  color: #637a84;
+}
+.searchable-select-icon {
+  position: absolute;
+  inset-inline-end: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: #547682;
+}
+.searchable-select-list {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #cadde4;
+  border-radius: 7px;
+  background: #fff;
+  color: #264651;
+  box-shadow: 0 7px 22px #26465124;
+  font-size: 14px;
+}
+.searchable-select-list [role='option'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 7px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.searchable-select-list [role='option'] svg {
+  flex: none;
+}
+.searchable-option-label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.searchable-option-label small {
+  color: #59737f;
+  font-size: 11px;
+  font-weight: 400;
+}
+.searchable-select-list [aria-selected='true'] {
+  font-weight: 600;
+  color: #175a6b;
+}
+.searchable-select-list [role='option']:hover,
+.searchable-select-list [data-active] {
+  background: #e2f4f8;
+}
+.searchable-select-list [aria-disabled='true'] {
+  color: #6a818a;
+  cursor: default;
+}
+.searchable-select-empty {
+  padding: 12px;
+  color: #57717b;
+}
+.toolbar > .searchable-select,
+.filter-toolbar > .searchable-select {
+  flex: 1 1 136px;
+  max-width: 100%;
+}
+.payment-warning {
+  display: block;
+  color: #875b23;
+  margin-top: 4px;
+}
 .request-options {
   border: 1px solid #dce9ed;
   border-radius: 6px;
@@ -2230,7 +2335,6 @@ pre {
   justify-content: space-between;
   gap: 10px;
 }
-.request-reuse {
+.detail-tools {
   padding: 0 24px 10px;
-  text-align: end;
 }

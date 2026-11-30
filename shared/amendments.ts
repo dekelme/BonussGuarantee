@@ -55,6 +55,28 @@ export interface Amendment {
   returnOn: string | null;
   settlementKind: 'cash' | 'credit' | null;
 }
+
+export const amendmentWordingTemplates = {
+  'amendment-extension': 'הארכת תוקף',
+  'amendment-amount': 'שינוי סכום',
+  'amendment-both': 'שינוי סכום ותוקף',
+} as const;
+export type AmendmentWordingTemplate = keyof typeof amendmentWordingTemplates;
+
+export function amendmentWordingTemplate({
+  kind,
+  before,
+  proposed,
+}: Amendment): AmendmentWordingTemplate | null {
+  if (kind !== 'amend' || before.fronterId || before.externalNumber || before.currency !== 'ILS')
+    return null;
+  if (proposed.endsOn < before.endsOn) return null;
+  const extendsTerm = proposed.endsOn > before.endsOn;
+  const changesAmount = proposed.principalMinor !== before.principalMinor;
+  if (extendsTerm) return changesAmount ? 'amendment-both' : 'amendment-extension';
+  return changesAmount ? 'amendment-amount' : null;
+}
+
 export function earlyReturnPricing(g: Guarantee, returnedOn: string): Pricing {
   const original = g.pricing;
   const days = Math.max(0, Math.min(original.days, dayCount(g.startsOn, returnedOn)));
@@ -96,6 +118,10 @@ export function approvedAmendmentPricing(
   minimumFeeMinor = g.pricing.minFeeMinor ?? (g.pricing.minimumApplied ? g.pricing.feeMinor : 0),
   minimumDocumentFeeMinor = g.pricing.minDocumentFeeMinor ?? 0,
 ): Pricing {
+  minimumFeeMinor = Math.max(
+    minimumFeeMinor,
+    g.pricing.minFeeMinor ?? (g.pricing.minimumApplied ? g.pricing.feeMinor : 0),
+  );
   feeMinor = Math.max(feeMinor, minimumFeeMinor);
   const p = amendmentComparison(g, x),
     documentFeeMinor =

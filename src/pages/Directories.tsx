@@ -7,6 +7,7 @@ import { money } from '../lib/format';
 import { DonutChart } from '../components/Charts';
 import { useApi } from '../lib/api';
 import { Empty } from '../components/ui';
+import { matchesSearchText, searchTerms } from '../lib/search-text';
 export function Directories({
   kind,
   bootstrap,
@@ -26,7 +27,10 @@ export function Directories({
   );
   const [search, setSearch] = useQueryState(`${kind}.search`, '');
   const [editing, setEditing] = useState<Company | Beneficiary>();
-  const rows = bootstrap[kind].filter((x) => `${x.name} ${x.registration}`.includes(search));
+  const terms = searchTerms(search);
+  const rows = bootstrap[kind].filter((x) =>
+    matchesSearchText(`${x.name} ${x.registration} ${'groupName' in x ? x.groupName : ''}`, terms),
+  );
   return (
     <>
       <div className="page-heading">
@@ -63,7 +67,9 @@ export function Directories({
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="חיפוש לפי שם או מספר מזהה"
+              placeholder={
+                kind === 'companies' ? 'חיפוש לפי שם, ח.פ. או קבוצה' : 'חיפוש לפי שם או מספר מזהה'
+              }
               aria-label="חיפוש במאגר"
             />
           </label>

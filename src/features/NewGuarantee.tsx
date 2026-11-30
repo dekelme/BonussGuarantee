@@ -1,3 +1,4 @@
+import { SearchableSelect } from '../components/SearchableSelect';
 import { ReceivedDocumentInput } from '../components/ReceivedDocumentInput';
 import {
   emptyReceipt,
@@ -83,6 +84,8 @@ export function NewGuarantee({
   const [application, setApplication] = useState<ReceiptDraft>(emptyReceipt);
   const [indexSelection, setIndexSelection] = useState({ series: '', year: '' });
   const [step, setStep] = useState(0);
+  const [confirmCapacity, setConfirmCapacity] = useState(false);
+  const [confirmedCapacity, setConfirmedCapacity] = useState('');
   const stepBody = useRef<HTMLDivElement>(null);
   useEffect(() => {
     stepBody.current?.scrollTo({ top: 0 });
@@ -355,6 +358,9 @@ export function NewGuarantee({
         })
       : [];
   const failures = checks.filter((check) => !check.pass);
+  const capacityKey = `${form.facilityId}:${form.principalMinor}:${f?.availableMinor}`;
+  const capacityOnly = !!form.facilityId && failures.length === 1 && failures[0].id === 'capacity';
+  const capacityAccepted = capacityOnly && confirmedCapacity === capacityKey;
   const failureMessage = (check: (typeof checks)[number]) => {
     switch (check.id) {
       case 'company':
@@ -400,6 +406,7 @@ export function NewGuarantee({
     setError('');
     if (!facilityChosen) {
       setError('יש לבחור מסגרת או לבחור במפורש ללא מסגרת');
+      stepBody.current?.querySelector<HTMLInputElement>('#guarantee-facility')?.focus();
       return;
     }
     if (!valid.success) {
@@ -410,7 +417,11 @@ export function NewGuarantee({
       setError('יש לבחור סדרה וחודש בסיס לכל רכיב הצמדה');
       return;
     }
-    if (failures.length) {
+    if (capacityOnly && !capacityAccepted) {
+      setConfirmCapacity(true);
+      return;
+    }
+    if (failures.length && !capacityAccepted) {
       setError(failures.map(failureMessage).join(' '));
       setStep(0);
       stepBody.current?.scrollTo({ top: 0 });
@@ -418,6 +429,7 @@ export function NewGuarantee({
     }
     if (!initial && step > 0 && !receivedDocumentSchema.safeParse(application).success) {
       setError('יש לצרף בקשה חתומה שהתקבלה מהלקוח, להזין פרטי חתימה ולאמת אותה');
+      stepBody.current?.querySelector('.received-document')?.scrollIntoView({ block: 'nearest' });
       return;
     }
     if (step === 0) {
@@ -433,6 +445,7 @@ export function NewGuarantee({
           ...form,
           ...(!initial ? { formDraftId: draftId, application } : {}),
           standaloneTerms: !form.facilityId ? terms : undefined,
+          capacityExceptionAcknowledged: capacityAccepted,
           ...(initial ? { version: initial.version } : {}),
         },
       );
@@ -478,6 +491,7 @@ export function NewGuarantee({
         wide
       >
         <form
+          className="modal-form request-wizard"
           onSubmit={submit}
           onInvalidCapture={(e) => {
             const target = e.target as HTMLElement;
@@ -505,7 +519,6 @@ export function NewGuarantee({
             </span>
           </div>
           <div className="modal-body" ref={stepBody}>
-            <ErrorBox message={error} />
             <ErrorBox message={draftError || draftLoadError} />
             {templateLoaded && step === 0 && (
               <p className="info-box">
@@ -539,12 +552,13 @@ export function NewGuarantee({
                 <div className="form-section-title">החברה והמסגרת</div>
                 <div className="form-grid">
                   <Field label="הלקוח / בעל המסגרת *">
-                    <select
+                    <SearchableSelect
+                      label="הלקוח / בעל המסגרת *"
                       required
                       disabled={!!initial}
                       value={form.ownerId ?? ''}
-                      onChange={(e) => {
-                        const ownerId = e.target.value;
+                      onValueChange={(nextValue) => {
+                        const ownerId = nextValue;
                         const available = usableFacilities(bootstrap, ownerId, form.startsOn);
                         setFacilityChosen(available.length === 1);
                         setForm((prev) => ({
@@ -560,21 +574,22 @@ export function NewGuarantee({
                       {directory.companies
                         .filter((c) => c.active !== 0)
                         .map((c) => (
-                          <option key={c.id} value={c.id}>
+                          <option key={c.id} value={c.id} data-search={c.registration}>
                             {c.name}
                           </option>
                         ))}
-                    </select>
+                    </SearchableSelect>
                   </Field>
                   <Field label="החברה הנערבת *">
-                    <select
+                    <SearchableSelect
+                      label="החברה הנערבת *"
                       required
                       disabled={!!initial}
                       value={form.companyId}
-                      onChange={(e) =>
+                      onValueChange={(nextValue) =>
                         setForm((f) => ({
                           ...f,
-                          companyId: e.target.value,
+                          companyId: nextValue,
                           outsideCompanyAcknowledged: false,
                         }))
                       }
@@ -583,11 +598,11 @@ export function NewGuarantee({
                       {directory.companies
                         .filter((c) => c.active !== 0)
                         .map((c) => (
-                          <option key={c.id} value={c.id}>
+                          <option key={c.id} value={c.id} data-search={c.registration}>
                             {c.name} · {c.registration}
                           </option>
                         ))}
-                    </select>
+                    </SearchableSelect>
                   </Field>
                   {!initial && (
                     <div className="full-width">
@@ -606,12 +621,14 @@ export function NewGuarantee({
                       f ? `יתרה פנויה: ${money(f.availableMinor)}` : 'ערבות מזדמנת ללא מסגרת לקוח'
                     }
                   >
-                    <select
+                    <SearchableSelect
+                      id="guarantee-facility"
+                      label="המסגרת שממנה מנוצל הקפסיטי"
                       disabled={!!initial}
                       value={facilityChosen ? form.facilityId || '__standalone' : '__choose'}
                       required
-                      onChange={(e) => {
-                        const facilityId = e.target.value === '__standalone' ? '' : e.target.value;
+                      onValueChange={(nextValue) => {
+                        const facilityId = nextValue === '__standalone' ? '' : nextValue;
                         setFacilityChosen(true);
                         setForm((prev) => ({
                           ...prev,
@@ -626,11 +643,11 @@ export function NewGuarantee({
                       </option>
                       <option value="__standalone">ללא מסגרת</option>
                       {eligible.map((f) => (
-                        <option key={f.id} value={f.id}>
+                        <option key={f.id} value={f.id} data-search={f.companyName}>
                           {f.name}
                         </option>
                       ))}
-                    </select>
+                    </SearchableSelect>
                   </Field>
                   {form.ownerId && closedFacilities.length > 0 && !form.facilityId && (
                     <div className="form-note full-width" role="alert">
@@ -660,10 +677,11 @@ export function NewGuarantee({
                     </div>
                   )}
                   <Field label="ענף משק עיקרי *">
-                    <select
+                    <SearchableSelect
+                      label="ענף משק עיקרי *"
                       required
                       value={form.industrySector}
-                      onChange={(e) => set('industrySector', e.target.value)}
+                      onValueChange={(nextValue) => set('industrySector', nextValue)}
                     >
                       <option value="">בחירת ענף</option>
                       {Array.from(
@@ -674,7 +692,7 @@ export function NewGuarantee({
                       ).map((s) => (
                         <option key={s}>{s}</option>
                       ))}
-                    </select>
+                    </SearchableSelect>
                   </Field>
                   {form.industrySector === 'אחר' && (
                     <Field label="פירוט ענף אחר *">
@@ -719,33 +737,35 @@ export function NewGuarantee({
                     </details>
                   )}
                   <Field label="סוג הערבות *">
-                    <select
+                    <SearchableSelect
+                      label="סוג הערבות *"
                       value={form.type}
-                      onChange={(e) => set('type', e.target.value as GuaranteeType)}
+                      onValueChange={(selection) => set('type', selection as GuaranteeType)}
                     >
                       {Object.entries(guaranteeTypes).map(([k, v]) => (
                         <option key={k} value={k}>
                           {v}
                         </option>
                       ))}
-                    </select>
+                    </SearchableSelect>
                   </Field>
                   <Field label="המוטב *">
-                    <select
+                    <SearchableSelect
+                      label="המוטב *"
                       required
                       disabled={!!initial}
                       value={form.beneficiaryId}
-                      onChange={(e) => set('beneficiaryId', e.target.value)}
+                      onValueChange={(nextValue) => set('beneficiaryId', nextValue)}
                     >
                       <option value="">בחירת מוטב</option>
                       {directory.beneficiaries
                         .filter((b) => b.active !== 0)
                         .map((b) => (
-                          <option key={b.id} value={b.id}>
+                          <option key={b.id} value={b.id} data-search={b.registration}>
                             {b.name}
                           </option>
                         ))}
-                    </select>
+                    </SearchableSelect>
                   </Field>
                   {!initial && (
                     <div className="full-width">
@@ -772,14 +792,15 @@ export function NewGuarantee({
                       <div className="form-grid">
                         {[0, 1].map((index) => (
                           <Field key={index} label={`מוטב נוסף ${index + 1} (רשות)`}>
-                            <select
+                            <SearchableSelect
+                              label={`מוטב נוסף ${index + 1} (רשות)`}
                               disabled={
                                 !!initial || (index === 1 && !form.additionalBeneficiaryIds?.[0])
                               }
                               value={form.additionalBeneficiaryIds?.[index] ?? ''}
-                              onChange={(e) => {
+                              onValueChange={(nextValue) => {
                                 const ids = [...(form.additionalBeneficiaryIds ?? [])];
-                                ids[index] = e.target.value;
+                                ids[index] = nextValue;
                                 set(
                                   'additionalBeneficiaryIds',
                                   index === 0 && !ids[0] ? [] : ids.filter(Boolean),
@@ -793,6 +814,7 @@ export function NewGuarantee({
                                   <option
                                     key={b.id}
                                     value={b.id}
+                                    data-search={b.registration}
                                     disabled={
                                       b.id === form.beneficiaryId ||
                                       form.additionalBeneficiaryIds?.some(
@@ -803,7 +825,7 @@ export function NewGuarantee({
                                     {b.name}
                                   </option>
                                 ))}
-                            </select>
+                            </SearchableSelect>
                           </Field>
                         ))}
                       </div>
@@ -812,7 +834,14 @@ export function NewGuarantee({
                 </div>
                 <div className="form-section-title">סכום ותקופת הערבות</div>
                 <div className="form-grid">
-                  <Field label="סכום הקרן בש״ח *">
+                  <Field
+                    label="סכום הקרן בש״ח *"
+                    hint={
+                      f && form.facilityId
+                        ? `יתרה פנויה במסגרת: ${money(f.availableMinor)}`
+                        : undefined
+                    }
+                  >
                     <MoneyInput
                       required
                       readOnly={initial?.facilityKind === 'standalone'}
@@ -1165,10 +1194,11 @@ export function NewGuarantee({
                       />
                     </Field>
                     <Field label="פרונטר">
-                      <select
+                      <SearchableSelect
+                        label="פרונטר"
                         disabled={!!initial}
                         value={form.fronterId ?? ''}
-                        onChange={(e) => set('fronterId', e.target.value || null)}
+                        onValueChange={(id) => set('fronterId', id || null)}
                       >
                         <option value="">ללא פרונטר</option>
                         {bootstrap.fronters
@@ -1178,7 +1208,7 @@ export function NewGuarantee({
                               {f.name}
                             </option>
                           ))}
-                      </select>
+                      </SearchableSelect>
                     </Field>
                     <Field label="קישור לתיקיית המסמכים">
                       <input
@@ -1234,8 +1264,13 @@ export function NewGuarantee({
               </>
             ) : (
               <>
+                {capacityAccepted && (
+                  <p className="info-box">
+                    הבקשה תמתין לאישור מנהל לחריגה מהקפסיטי, ללא שריון עד לאישור.
+                  </p>
+                )}
                 <div className="review-summary">
-                  <ShieldCheck size={30} />
+                  <ShieldCheck size={20} />
                   <div>
                     <h3>{company?.name}</h3>
                     <p>
@@ -1250,7 +1285,7 @@ export function NewGuarantee({
                   <div className="checks-grid">
                     {checks.map((c) => (
                       <div key={c.label} className={c.pass ? 'check-pass' : 'check-fail'}>
-                        {c.pass ? <CheckCircle2 size={18} /> : <CircleX size={18} />}
+                        {c.pass ? <CheckCircle2 size={14} /> : <CircleX size={14} />}
                         <span>{c.label}</span>
                         <b>{c.pass ? 'תקין' : 'לא עומד בתנאי'}</b>
                       </div>
@@ -1307,12 +1342,15 @@ export function NewGuarantee({
                 <p className="form-note">
                   {initial
                     ? 'התיקונים יישמרו בטיוטה. לאחר השמירה יש להעביר שוב לאישור; סכום הקרן ישוריין בהגשה החוזרת.'
-                    : 'הבקשה תישמר בסטטוס באישור וסכום הקרן ישוריין במסגרת שנבחרה. בעסקה ללא מסגרת אין ניצול מסגרת לקוח. התמחור נשמר עם הבקשה.'}
+                    : capacityAccepted
+                      ? 'פרטי הבקשה והתמחור יישמרו עם תיעוד החריגה.'
+                      : 'הבקשה תישמר בסטטוס באישור וסכום הקרן ישוריין במסגרת שנבחרה. בעסקה ללא מסגרת אין ניצול מסגרת לקוח. התמחור נשמר עם הבקשה.'}
                 </p>
               </>
             )}
           </div>
           <footer className="modal-footer">
+            <ErrorBox message={error} />
             <button
               type="button"
               className="button secondary"
@@ -1327,6 +1365,11 @@ export function NewGuarantee({
             >
               {step > 0 ? 'חזרה לפרטים' : initial ? 'ביטול' : 'סגירה ושמירת טיוטה'}
             </button>
+            {step > 0 && !initial && (
+              <button type="button" className="button secondary" onClick={() => void closeForm()}>
+                סגירה ושמירת טיוטה
+              </button>
+            )}
             <button className="button primary" disabled={busy}>
               {busy
                 ? 'שומר…'
@@ -1340,6 +1383,37 @@ export function NewGuarantee({
           </footer>
         </form>
       </Modal>
+      {confirmCapacity && (
+        <Modal title="הבקשה חורגת מהקפסיטי הפנוי" onClose={() => setConfirmCapacity(false)}>
+          <div className="modal-body">
+            <p>
+              סכום הבקשה הוא {money(form.principalMinor)} והיתרה הפנויה היא{' '}
+              {money(f?.availableMinor ?? 0)}.
+            </p>
+            <p>אפשר להמשיך ולהגיש את הבקשה לאישור חריגה. היא תשריין קפסיטי רק לאחר אישור מנהל.</p>
+          </div>
+          <footer className="modal-footer">
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => setConfirmCapacity(false)}
+            >
+              חזרה לבקשה
+            </button>
+            <button
+              type="button"
+              className="button primary"
+              onClick={() => {
+                setConfirmedCapacity(capacityKey);
+                setConfirmCapacity(false);
+                setStep(1);
+              }}
+            >
+              המשך עם בקשת חריגה
+            </button>
+          </footer>
+        </Modal>
+      )}
       {addingEntity && (
         <EntityForm
           kind={addingEntity}

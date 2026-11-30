@@ -101,17 +101,18 @@ export function Alerts({
                       {alert.owner} · יעד {date(alert.dueOn)}
                     </small>
                   </div>
-                  {can(bootstrap.user.role, 'write') && (
-                    <button
-                      className="button secondary"
-                      onClick={() => {
-                        setSelected(alert);
-                        setError('');
-                      }}
-                    >
-                      תיעוד טיפול
-                    </button>
-                  )}
+                  {can(bootstrap.user.role, 'write') &&
+                    !alert.id.startsWith('pending-payment:') && (
+                      <button
+                        className="button secondary"
+                        onClick={() => {
+                          setSelected(alert);
+                          setError('');
+                        }}
+                      >
+                        תיעוד טיפול
+                      </button>
+                    )}
                 </article>
               ))}
             </div>

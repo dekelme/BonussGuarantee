@@ -1,6 +1,6 @@
 import { today, guaranteeTypes, type Guarantee } from '../shared/domain';
 import type { DocumentData } from '../shared/document-workflow';
-const amount = (minor: number) =>
+export const documentAmount = (minor: number) =>
   new Intl.NumberFormat('he-IL', { maximumFractionDigits: 2 }).format(minor / 100);
 const date = (s: string) => s.split('-').reverse().join('/');
 export async function guaranteeIndexBases(db: D1Database, requestId: string) {
@@ -39,8 +39,8 @@ export async function documentFields(
     date: date(today()),
     reference: p.wordingReference || g.externalNumber || g.number || 'בקשה ' + g.id.slice(0, 8),
     contractNumber: agreementReference || '________',
-    principal: amount(g.pricing.principalMinor),
-    principalCurrency: amount(g.principalMinor) + ' ' + g.currency,
+    principal: documentAmount(g.pricing.principalMinor),
+    principalCurrency: documentAmount(g.principalMinor) + ' ' + g.currency,
     indexation,
     baseIndex,
     indexationFull: indexation + (bases.length ? ' · ' + baseIndex : ''),
@@ -56,21 +56,21 @@ export async function documentFields(
       g.pricing.basis +
       ')',
     annualRate: String(g.pricing.annualRateBps / 100),
-    fee: amount(g.pricing.feeMinor),
-    documentFee: amount(g.pricing.documentFeeMinor),
-    feeTotal: amount(g.pricing.feeMinor + g.pricing.documentFeeMinor),
+    fee: documentAmount(g.pricing.feeMinor),
+    documentFee: documentAmount(g.pricing.documentFeeMinor),
+    feeTotal: documentAmount(g.pricing.feeMinor + g.pricing.documentFeeMinor),
     reconciliationNote: g.pricing.minDocumentFeeMinor
       ? 'מינימום לעריכת מסמכים לפי ההסכם: ' +
-        amount(g.pricing.minDocumentFeeMinor) +
+        documentAmount(g.pricing.minDocumentFeeMinor) +
         ' ₪ לפני מע״מ.'
       : '',
     minFee:
       g.pricing.minFeeMinor !== undefined
-        ? amount(g.pricing.minFeeMinor)
+        ? documentAmount(g.pricing.minFeeMinor)
         : g.pricing.minimumApplied
-          ? amount(g.pricing.feeMinor)
+          ? documentAmount(g.pricing.feeMinor)
           : p.legacyMinimumFeeMinor !== null
-            ? amount(p.legacyMinimumFeeMinor)
+            ? documentAmount(p.legacyMinimumFeeMinor)
             : '________',
     companyName: company!.name,
     companyRegistration: company!.registration,
@@ -81,11 +81,12 @@ export async function documentFields(
     beneficiaryAddress: b?.address || '________',
     type: guaranteeTypes[g.type],
     purpose: p.purpose,
-    contractAmount: p.contractAmountMinor === null ? '________' : amount(p.contractAmountMinor),
+    contractAmount:
+      p.contractAmountMinor === null ? '________' : documentAmount(p.contractAmountMinor),
     contractAmountCurrency:
       p.contractAmountMinor === null
         ? '________'
-        : amount(p.contractAmountMinor) + ' ' + p.contractCurrency,
+        : documentAmount(p.contractAmountMinor) + ' ' + p.contractCurrency,
     contractEndsOn: p.contractEndsOn ? date(p.contractEndsOn) : '________',
     wording: p.wording,
     existingChoice: p.wordingSource === 'existing' ? '☑' : '☐',

@@ -460,3 +460,23 @@ documentWorkflow.post('/guarantees/:id/received-wording', async (c) => {
   await c.env.DB.batch(versionedStatements(c.env.DB, 'requests', id, version, statements));
   return c.json({ ok: true }, 201);
 });
+documentWorkflow.post('/guarantees/:id/received-signed-document', async (c) => {
+  const user = c.get('user');
+  requirePermission(user, 'write');
+  const { version, kind, receipt } = z
+    .object({
+      version: z.number().int().positive(),
+      kind: z.enum(['fees', 'assignment']),
+      receipt: receivedDocumentSchema,
+    })
+    .parse(await c.req.json());
+  const db = c.env.DB,
+    id = c.req.param('id'),
+    g = await getGuarantee(db, id);
+  if (!g) deny('הערבות לא נמצאה', 404);
+  if (kind === 'assignment' && !['draft', 'approval', 'payment', 'ready'].includes(g.status))
+    deny('קליטת המחאת זכות לאחר הנפקה מחייבת בקשת שינוי', 422);
+  const statements = await receivedDocumentStatements(db, id, user.id, kind, receipt);
+  await db.batch(versionedStatements(db, 'requests', id, version, statements));
+  return c.json({ ok: true }, 201);
+});

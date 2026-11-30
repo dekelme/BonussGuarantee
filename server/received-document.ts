@@ -1,6 +1,6 @@
 import { prepareDocumentFile } from './document-files';
 import { type ReceivedDocument } from '../shared/received-document';
-import { templateKinds } from '../shared/document-workflow';
+import { templateKinds, type TemplateKind } from '../shared/document-workflow';
 import { today } from '../shared/domain';
 import { eventStatement } from './db';
 import { deny } from './http';
@@ -10,7 +10,7 @@ export async function receivedDocumentStatements(
   db: D1Database,
   requestId: string,
   actor: string,
-  kind: 'request' | 'draft',
+  kind: TemplateKind,
   receipt: ReceivedDocument,
 ) {
   if (receipt.signedOn > today()) deny('תאריך חתימה אינו יכול להיות בעתיד', 422);
@@ -19,7 +19,12 @@ export async function receivedDocumentStatements(
     signatureId = crypto.randomUUID();
   const statements: D1PreparedStatement[] = [];
   const url = receipt.file ? `/api/documents/${documentId}/file` : receipt.reference;
-  const signedKind = kind === 'request' ? 'טופס בקשה חתום' : 'אישור נוסח חתום';
+  const signedKind =
+    kind === 'draft'
+      ? 'אישור נוסח חתום'
+      : kind === 'assignment'
+        ? 'המחאת זכות חתומה'
+        : `${templateKinds[kind]} חתום`;
   for (const [id, docKind] of [
     [documentId, signedKind],
     [sourceId, templateKinds[kind]],
