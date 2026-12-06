@@ -385,13 +385,13 @@ export default function App() {
           onSelect={(id) => {
             updateView({ facility: undefined, guarantee: id }, 'push');
           }}
-          onGuarantees={(id) => {
+          onGuarantees={(id, status) => {
             updateView(
               {
                 facility: undefined,
                 page: 'guarantees',
                 'g.facility': id,
-                'g.status': '',
+                'g.status': status ?? '',
                 'g.search': '',
                 'g.filters': {},
                 'g.type': '',

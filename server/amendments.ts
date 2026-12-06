@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { Buffer } from 'node:buffer';
 import {
   amendmentSchema,
-  amendmentComparison,
+  isTermExtension,
+  suggestedAmendmentPricing,
   amendmentWordingTemplate,
   amendmentWordingTemplates,
   approvedAmendmentPricing,
@@ -143,32 +144,41 @@ amendments.post('/guarantees/:id/amendments', async (c) => {
       ? { ...x, principalMinor: g.principalMinor, endsOn: g.endsOn, releaseOn: g.releaseOn }
       : x,
   );
+  const facility = isTermExtension(g, proposed) ? await getFacility(c.env.DB, g.facilityId) : null;
   const id = crypto.randomUUID(),
-    comparison = amendmentComparison(g, proposed);
+    comparison = suggestedAmendmentPricing(g, proposed, facility);
+  const statements = versionedStatements(c.env.DB, 'requests', g.id, x.version, [
+    c.env.DB.prepare(
+      'INSERT INTO guarantee_amendments(id,requestId,kind,baseVersion,beforeJson,proposedJson,suggestedPricing,createdBy) VALUES(?,?,?,?,?,?,?,?)',
+    ).bind(
+      id,
+      g.id,
+      x.kind,
+      g.version,
+      JSON.stringify(g),
+      JSON.stringify(proposed),
+      JSON.stringify(comparison),
+      u.id,
+    ),
+    eventStatement(c.env.DB, {
+      entityType: 'guarantee',
+      entityId: g.id,
+      actor: u.id,
+      action: 'פתיחת ' + (x.kind === 'amend' ? 'בקשת שינוי' : 'בקשת החזרה מוקדמת'),
+      before: g,
+      after: { id, proposed, comparison },
+      reason: x.reason,
+    }),
+  ]);
   await c.env.DB.batch(
-    versionedStatements(c.env.DB, 'requests', g.id, x.version, [
-      c.env.DB.prepare(
-        'INSERT INTO guarantee_amendments(id,requestId,kind,baseVersion,beforeJson,proposedJson,suggestedPricing,createdBy) VALUES(?,?,?,?,?,?,?,?)',
-      ).bind(
-        id,
-        g.id,
-        x.kind,
-        g.version,
-        JSON.stringify(g),
-        JSON.stringify(proposed),
-        JSON.stringify(comparison),
-        u.id,
-      ),
-      eventStatement(c.env.DB, {
-        entityType: 'guarantee',
-        entityId: g.id,
-        actor: u.id,
-        action: 'פתיחת ' + (x.kind === 'amend' ? 'בקשת שינוי' : 'בקשת החזרה מוקדמת'),
-        before: g,
-        after: { id, proposed, comparison },
-        reason: x.reason,
-      }),
-    ]),
+    facility
+      ? guardedStatements(
+          c.env.DB,
+          'SELECT 1 FROM facilities WHERE id=? AND version=?',
+          [facility.id, facility.version],
+          statements,
+        )
+      : statements,
   );
   return c.json({ id }, 201);
 });
@@ -279,6 +289,7 @@ amendments.post('/amendments/:id/actions', async (c) => {
             x.additionalDocumentFeeMinor!,
             x.minimumFeeMinor,
             x.minimumDocumentFeeMinor,
+            a.suggestedPricing.extensionDiscount,
           );
       const deltaMinor = pricing.totalMinor - x.paidBeforeMinor;
       if (evidence) Object.assign(changes, evidence);

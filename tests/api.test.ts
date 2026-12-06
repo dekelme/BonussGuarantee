@@ -851,6 +851,118 @@ describe('Authenticated application integration', () => {
       expect(content).not.toMatch(/\{\{|_{4,}/);
     },
   );
+  it('applies facility discounts only to extension fees, preserves prior charges and snapshots the rates', async () => {
+    const operator = await login('operator'),
+      approver = await login('approver'),
+      manager = await login('manager');
+    const settings = {
+      version: 1,
+      reason: 'Approved extension discounts',
+      rules: [],
+      basis: 360,
+      utilizationTiming: 'after',
+      extensionGuaranteeDiscountBps: 2500,
+      extensionDocumentDiscountBps: 5000,
+    };
+    const pricingPath = '/facilities/f/pricing';
+    expect((await request(pricingPath, settings, operator)).status).toBe(403);
+    expect(
+      (await request(pricingPath, { ...settings, extensionDocumentDiscountBps: 10001 }, manager))
+        .status,
+    ).toBe(422);
+    expect((await request(pricingPath, settings, manager)).status).toBe(200);
+    const id = await issuedFixture(operator, approver);
+    const g = db.prepare('SELECT * FROM requests WHERE id=?').get(id)!;
+    const original = JSON.parse(String(g.pricing)) as import('../shared/domain').Pricing;
+    expect(original.extensionDiscount).toBeUndefined();
+    expect(original.documentFeeMinor).toBe(100);
+    const newEnd = new Date(Date.parse(String(g.endsOn)) + 90 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const open = async (change: Record<string, unknown>) => {
+      const response = await request(
+        `/guarantees/${id}/amendments`,
+        {
+          version: g.version,
+          kind: 'amend',
+          principalMinor: g.principalMinor,
+          endsOn: newEnd,
+          releaseOn: newEnd,
+          wording: '',
+          reason: 'Customer requested modification',
+          ...change,
+        },
+        operator,
+      );
+      expect(response.status, await response.clone().text()).toBe(201);
+      return (await response.json()) as { id: string };
+    };
+    const detail = async (id: string) =>
+      (await (
+        await request('/amendments/' + id, undefined, manager)
+      ).json()) as import('../shared/amendments').Amendment;
+    for (const change of [
+      { principalMinor: 200000, endsOn: g.endsOn, releaseOn: g.releaseOn },
+      { principalMinor: 200000 },
+      { kind: 'earlyReturn' },
+    ]) {
+      const { id } = await open(change);
+      expect((await detail(id)).suggestedPricing.extensionDiscount).toBeUndefined();
+      expect((await amendmentAction(id, 'cancel', operator)).status).toBe(200);
+    }
+    const extension = await open({});
+    const suggested = (await detail(extension.id)).suggestedPricing;
+    expect(suggested.extensionDiscount).toEqual({
+      guaranteeBps: 2500,
+      documentBps: 5000,
+      guaranteeBaseMinor: 375,
+      documentBaseMinor: 100,
+      guaranteeDiscountMinor: 94,
+      documentDiscountMinor: 50,
+    });
+    expect(suggested.feeMinor).toBe(original.feeMinor + 281);
+    expect(suggested.documentFeeMinor).toBe(150);
+    expect(
+      (
+        await request(
+          pricingPath,
+          {
+            ...settings,
+            version: 2,
+            extensionGuaranteeDiscountBps: 0,
+            extensionDocumentDiscountBps: 0,
+          },
+          manager,
+        )
+      ).status,
+    ).toBe(200);
+    await amendmentDocument(extension.id, 'טופס בקשת שינוי חתום', operator);
+    expect((await amendmentAction(extension.id, 'submit', operator)).status).toBe(200);
+    const approved = await amendmentAction(extension.id, 'approve', manager, {
+      feeMinor: original.feeMinor + 1000,
+      additionalDocumentFeeMinor: 100,
+      minimumFeeMinor: original.minFeeMinor,
+      minimumDocumentFeeMinor: 0,
+      paidBeforeMinor: original.totalMinor,
+    });
+    expect(approved.status, await approved.clone().text()).toBe(200);
+    const final = await detail(extension.id);
+    expect(final.approvedPricing).toMatchObject({
+      feeMinor: original.feeMinor + 750,
+      documentFeeMinor: 150,
+      extensionDiscount: {
+        guaranteeBps: 2500,
+        documentBps: 5000,
+        guaranteeDiscountMinor: 250,
+        documentDiscountMinor: 50,
+      },
+    });
+    const subtotal = final.approvedPricing!.feeMinor + final.approvedPricing!.documentFeeMinor;
+    expect(final.approvedPricing!.totalMinor).toBe(
+      subtotal + Math.round((subtotal * original.vatBps) / 10000),
+    );
+    expect(final.deltaMinor).toBe(final.approvedPricing!.totalMinor - original.totalMinor);
+  }, 20000);
   it('keeps Bonuss wording out of drafts for guarantees with an external issuer', async () => {
     const operator = await login('operator'),
       approver = await login('approver');
@@ -3248,6 +3360,42 @@ describe('Authenticated application integration', () => {
     ).run(yesterday, yesterday, id);
     expect((await action('settleClaim', 5)).status).toBe(422);
     expect(db.prepare('SELECT activeMinor FROM facility_balances').get()?.activeMinor).toBe(100000);
+    const currentFacility = async () =>
+      (await (await request('/facilities/f', undefined, manager)).json()) as {
+        facility: import('../shared/domain').Facility;
+      };
+    expect((await currentFacility()).facility.claimHold).toBe(1);
+    const frozen = await request(
+      '/guarantees',
+      { ...input, capacityExceptionAcknowledged: true },
+      operator,
+    );
+    expect(frozen.status).toBe(422);
+    expect(await frozen.text()).toContain('מוקפאת עקב חילוט');
+    const recoveryPath = `/guarantees/${id}/claim-recovery`;
+    const unpaid = {
+      version: 5,
+      outcome: 'unpaid',
+      amountMinor: null,
+      recordedOn: today(),
+      reference: 'No receipt at payment date',
+    };
+    const received = {
+      ...unpaid,
+      version: 6,
+      outcome: 'received',
+      amountMinor: 100000,
+      reference: 'Bank receipt verified',
+    };
+    expect((await request(recoveryPath, unpaid, operator)).status).toBe(403);
+    expect((await request(recoveryPath, unpaid, manager)).status).toBe(201);
+    expect(await (await request(recoveryPath, undefined, manager)).json()).toMatchObject({
+      recovery: { outcome: 'unpaid', amountMinor: null },
+    });
+    expect((await request(recoveryPath, received, manager)).status).toBe(201);
+    expect(await (await request(recoveryPath, undefined, manager)).json()).toMatchObject({
+      recovery: { outcome: 'received', amountMinor: 100000 },
+    });
     expect(() =>
       db
         .prepare("UPDATE requests SET status='returned',releasedAt=? WHERE id=?")
@@ -3257,17 +3405,22 @@ describe('Authenticated application integration', () => {
       'RELEASE_AUTHORIZATION_REQUIRED',
     );
     db.prepare('UPDATE requests SET claimDays=0 WHERE id=?').run(id);
-    expect((await action('settleClaim', 5, '')).status).toBe(422);
+    expect((await action('settleClaim', 7, '')).status).toBe(422);
     db.exec(
       "CREATE TRIGGER test_failed_audit BEFORE INSERT ON events WHEN NEW.action='סגירת חילוט ושחרור מסגרת' BEGIN SELECT RAISE(ABORT,'test audit failure'); END",
     );
-    expect((await action('settleClaim', 5)).status).toBe(500);
+    expect((await action('settleClaim', 7)).status).toBe(500);
     expect(db.prepare('SELECT COUNT(*) n FROM release_authorizations').get()?.n).toBe(0);
     expect(db.prepare('SELECT activeMinor FROM facility_balances').get()?.activeMinor).toBe(100000);
     db.exec('DROP TRIGGER test_failed_audit');
-    expect((await action('settleClaim', 5)).status).toBe(200);
+    expect((await action('settleClaim', 7)).status).toBe(200);
     expect(db.prepare('SELECT activeMinor FROM facility_balances').get()?.activeMinor).toBe(0);
-    expect((await action('settleClaim', 5)).status).toBe(409);
+    expect((await currentFacility()).facility).toMatchObject({
+      claimHold: 0,
+      availableMinor: 1000000,
+    });
+    expect((await request('/guarantees', input, operator)).status).toBe(201);
+    expect((await action('settleClaim', 7)).status).toBe(409);
     expect(() => db.exec('DELETE FROM release_authorizations')).toThrow('IMMUTABLE_AUDIT');
     expect(() =>
       db.prepare("UPDATE requests SET releasedAt=NULL,status='active' WHERE id=?").run(id),

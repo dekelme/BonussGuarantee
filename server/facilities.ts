@@ -13,7 +13,7 @@ import {
   guaranteeSelect,
   mapGuarantee,
 } from './db';
-import { pricingRuleSchema } from '../shared/pricing';
+import { discountBpsSchema, pricingRuleSchema } from '../shared/pricing';
 import { summarize } from './portfolio';
 import { facilitySearch } from './facility-search';
 import { facilityStatusSchema } from '../shared/facility-status';
@@ -272,6 +272,8 @@ facilities.post('/:id/pricing', async (c) => {
         .nullable()
         .optional(),
       utilizationTiming: z.enum(['before', 'after']),
+      extensionGuaranteeDiscountBps: discountBpsSchema.optional(),
+      extensionDocumentDiscountBps: discountBpsSchema.optional(),
     })
     .parse(await c.req.json());
   if (new Set(x.rules.map((r) => r.id)).size !== x.rules.length)
@@ -286,6 +288,10 @@ facilities.post('/:id/pricing', async (c) => {
       : x.maxDocumentFeeMinor;
   if (maxDocumentFeeMinor !== null && maxDocumentFeeMinor < (before.minDocumentFeeMinor ?? 0))
     deny('עמלת המסמכים המרבית אינה יכולה להיות נמוכה מעמלת המינימום', 422);
+  const extensionGuaranteeDiscountBps =
+    x.extensionGuaranteeDiscountBps ?? before.extensionGuaranteeDiscountBps ?? 0;
+  const extensionDocumentDiscountBps =
+    x.extensionDocumentDiscountBps ?? before.extensionDocumentDiscountBps ?? 0;
   if (x.basis !== before.pricingBasis) requirePermission(c.get('user'), 'admin');
   if (
     tiers.some((t, i) =>
@@ -299,13 +305,15 @@ facilities.post('/:id/pricing', async (c) => {
   await c.env.DB.batch(
     versionedStatements(c.env.DB, 'facilities', id, x.version, [
       c.env.DB.prepare(
-        'UPDATE facilities SET pricingRules=?,dayBasis=?,documentFeeTiers=?,utilizationTiming=?,maxDocumentFeeMinor=?,version=version+1 WHERE id=?',
+        'UPDATE facilities SET pricingRules=?,dayBasis=?,documentFeeTiers=?,utilizationTiming=?,maxDocumentFeeMinor=?,extensionGuaranteeDiscountBps=?,extensionDocumentDiscountBps=?,version=version+1 WHERE id=?',
       ).bind(
         JSON.stringify(x.rules),
         x.basis,
         JSON.stringify(tiers),
         x.utilizationTiming,
         maxDocumentFeeMinor,
+        extensionGuaranteeDiscountBps,
+        extensionDocumentDiscountBps,
         id,
       ),
       eventStatement(c.env.DB, {
@@ -319,8 +327,10 @@ facilities.post('/:id/pricing', async (c) => {
           documentFeeTiers: before.documentFeeTiers,
           maxDocumentFeeMinor: before.maxDocumentFeeMinor,
           utilizationTiming: before.utilizationTiming,
+          extensionGuaranteeDiscountBps: before.extensionGuaranteeDiscountBps,
+          extensionDocumentDiscountBps: before.extensionDocumentDiscountBps,
         },
-        after: x,
+        after: { ...x, extensionGuaranteeDiscountBps, extensionDocumentDiscountBps },
         reason: x.reason,
       }),
     ]),

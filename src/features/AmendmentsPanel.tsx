@@ -5,6 +5,7 @@ import {
   amendmentWordingTemplate,
   amendmentWordingTemplates,
   earlyReturnPricing,
+  isTermExtension,
   type Amendment,
 } from '../../shared/amendments';
 import { can, canReviewRecord, today, type Guarantee, type User } from '../../shared/domain';
@@ -52,6 +53,10 @@ export function AmendmentsPanel({
   const pending = list.data?.some((x) => !terminal.includes(x.status));
   const returnPricing =
     a?.kind === 'earlyReturn' ? earlyReturnPricing(a.before, returnOn || today()) : null;
+  const extensionDiscount =
+    a && isTermExtension(a.before, a.proposed)
+      ? (a.approvedPricing ?? a.suggestedPricing).extensionDiscount
+      : undefined;
   async function run(fn: () => Promise<unknown>) {
     setBusy(true);
     setError('');
@@ -263,6 +268,20 @@ export function AmendmentsPanel({
                     <td>{money(a.before.pricing.totalMinor)}</td>
                     <td>{a.approvedPricing ? money(a.approvedPricing.totalMinor) : 'טרם אושר'}</td>
                   </tr>
+                  {!!extensionDiscount?.guaranteeBps && (
+                    <tr>
+                      <td>הנחה בעמלת הערבות להארכה</td>
+                      <td>{extensionDiscount.guaranteeBps / 100}%</td>
+                      <td>{money(extensionDiscount.guaranteeDiscountMinor)} לפני מע״מ</td>
+                    </tr>
+                  )}
+                  {!!extensionDiscount?.documentBps && (
+                    <tr>
+                      <td>הנחה בעמלת עריכת המסמכים להארכה</td>
+                      <td>{extensionDiscount.documentBps / 100}%</td>
+                      <td>{money(extensionDiscount.documentDiscountMinor)} לפני מע״מ</td>
+                    </tr>
+                  )}
                   {a.paidBeforeMinor !== null && (
                     <tr>
                       <td>סכום ששולם ונבדק</td>
@@ -408,13 +427,21 @@ export function AmendmentsPanel({
               <form className="record-form" onSubmit={save} key={a.id + action}>
                 {action === 'approve' && (
                   <>
-                    {a.kind === 'amend' && (
+                    {extensionDiscount ? (
                       <p className="form-note">
-                        תחשיב השוואה של כל תקופת הערבות לפי תנאי התמחור המקוריים:{' '}
-                        {money(a.suggestedPricing.totalMinor)} כולל מע״מ. זהו אומדן בלבד; חישוב
-                        ממועד השינוי וזכאות להחזר דורשים את תנאי ההסכם. המנהל מאשר את החיוב המצטבר
-                        הסופי והסכום ששולם בפועל.
+                        הזינו את סכומי העמלות לפני הנחה. המערכת תחשב את ההנחות שנשמרו בבקשה על החיוב
+                        של ההארכה ותציג את הסכום לאחר הנחה ומע״מ. החיוב המצטבר המוצע הוא{' '}
+                        {money(a.suggestedPricing.totalMinor)} כולל מע״מ.
                       </p>
+                    ) : (
+                      a.kind === 'amend' && (
+                        <p className="form-note">
+                          תחשיב השוואה של כל תקופת הערבות לפי תנאי התמחור המקוריים:{' '}
+                          {money(a.suggestedPricing.totalMinor)} כולל מע״מ. זהו אומדן בלבד; חישוב
+                          ממועד השינוי וזכאות להחזר דורשים את תנאי ההסכם. המנהל מאשר את החיוב המצטבר
+                          הסופי והסכום ששולם בפועל.
+                        </p>
+                      )
                     )}
                     <div className="form-grid">
                       {a.kind === 'earlyReturn' && (
@@ -431,15 +458,35 @@ export function AmendmentsPanel({
                       )}
                       {a.kind === 'amend' && (
                         <>
-                          <Field label="עמלת ערבות מצטברת מאושרת לפני מע״מ">
+                          <Field
+                            label={
+                              extensionDiscount
+                                ? 'עמלת ערבות מצטברת לפני הנחה ומע״מ'
+                                : 'עמלת ערבות מצטברת מאושרת לפני מע״מ'
+                            }
+                          >
                             <MoneyInput
                               name="fee"
                               required
-                              defaultValue={a.suggestedPricing.feeMinor / 100}
+                              defaultValue={
+                                (a.suggestedPricing.feeMinor +
+                                  (extensionDiscount?.guaranteeDiscountMinor ?? 0)) /
+                                100
+                              }
                             />
                           </Field>
-                          <Field label="עמלת מסמכים נוספת לשינוי לפני מע״מ">
-                            <MoneyInput name="documentFee" required defaultValue={0} />
+                          <Field
+                            label={
+                              extensionDiscount
+                                ? 'עמלת מסמכים נוספת לפני הנחה ומע״מ'
+                                : 'עמלת מסמכים נוספת לשינוי לפני מע״מ'
+                            }
+                          >
+                            <MoneyInput
+                              name="documentFee"
+                              required
+                              defaultValue={(extensionDiscount?.documentBaseMinor ?? 0) / 100}
+                            />
                           </Field>
                         </>
                       )}
@@ -449,9 +496,11 @@ export function AmendmentsPanel({
                             name="minimumDocumentFee"
                             required
                             defaultValue={
-                              a.before.pricing.minDocumentFeeMinor === undefined
-                                ? undefined
-                                : a.before.pricing.minDocumentFeeMinor / 100
+                              extensionDiscount
+                                ? (a.suggestedPricing.minDocumentFeeMinor ?? 0) / 100
+                                : a.before.pricing.minDocumentFeeMinor === undefined
+                                  ? undefined
+                                  : a.before.pricing.minDocumentFeeMinor / 100
                             }
                           />
                         </Field>

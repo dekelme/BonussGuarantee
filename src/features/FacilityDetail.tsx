@@ -77,7 +77,7 @@ export function FacilityDetail({
   bootstrap: Bootstrap;
   onClose: () => void;
   onChanged: () => void;
-  onGuarantees: (id: string) => void;
+  onGuarantees: (id: string, status?: 'claimed') => void;
   onSelect: (id: string) => void;
 }) {
   const [tab, setTab] = useQueryState<keyof typeof tabs>(
@@ -129,6 +129,21 @@ export function FacilityDetail({
           f &&
           data && (
             <>
+              {!!f.claimHold && (
+                <div className="info-box">
+                  <p>
+                    המסגרת מוקפאת עקב חילוט פתוח. מכרטיס הערבות אפשר לתעד גבייה מהנערב ולגשת לאישור
+                    שחרור המסגרת.
+                  </p>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => onGuarantees(id, 'claimed')}
+                  >
+                    פתיחת ערבויות בחילוט
+                  </button>
+                </div>
+              )}
               {['overview', 'companies', 'conditions', 'pricing'].includes(tab) &&
                 (edit ? (
                   <FacilityEditor
@@ -160,7 +175,6 @@ export function FacilityDetail({
                           ['תחילת המסגרת', date(f.startsOn ?? '')],
                           ['תוקף', date(f.expiresOn)],
                           ['סטטוס', facilityStatuses[effectiveFacilityStatus(f)]],
-                          ...(f.claimHold ? [['הנפקות', 'מוקפאות עקב חילוט פתוח']] : []),
                           ...(data?.agentEligibility
                             ? [
                                 ['סוכן משויך', data.agentEligibility.name],

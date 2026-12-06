@@ -1,4 +1,17 @@
 import { z } from 'zod';
+
+export const discountBpsSchema = z.number().int().min(0).max(10000);
+export interface ExtensionDiscountRates {
+  guaranteeBps: number;
+  documentBps: number;
+}
+export interface ExtensionDiscount extends ExtensionDiscountRates {
+  guaranteeBaseMinor: number;
+  documentBaseMinor: number;
+  guaranteeDiscountMinor: number;
+  documentDiscountMinor: number;
+}
+
 export const pricingRuleSchema = z
   .object({
     id: z.string().min(1).max(100),

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { selectPricingRules, type PricingRule } from './pricing';
+import { selectPricingRules, type ExtensionDiscount, type PricingRule } from './pricing';
 import { documentFeeFor, type DocumentFeeTier } from './development';
 
 export const guaranteeTypes = {
@@ -109,6 +109,8 @@ export interface Facility {
   documentFeeMinor: number;
   minDocumentFeeMinor?: number;
   maxDocumentFeeMinor?: number | null;
+  extensionGuaranteeDiscountBps?: number;
+  extensionDocumentDiscountBps?: number;
   vatBps: number;
   activeMinor: number;
   reservedMinor: number;
@@ -118,6 +120,7 @@ export interface Facility {
   version: number;
 }
 export interface Pricing {
+  extensionDiscount?: ExtensionDiscount;
   manualFee?: { amountMinor: number; reason: string };
   startsOn?: string;
   endsOn?: string;

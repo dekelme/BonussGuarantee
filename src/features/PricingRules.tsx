@@ -32,7 +32,7 @@ export function PricingRules({
   }
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const reason = new FormData(e.currentTarget).get('reason');
+    const form = new FormData(e.currentTarget);
     setBusy(true);
     try {
       await api(`/facilities/${f.id}/pricing`, {
@@ -43,7 +43,13 @@ export function PricingRules({
         documentFeeTiers: tiers,
         maxDocumentFeeMinor:
           maxDocumentFee.trim() === '' ? null : Math.round(Number(maxDocumentFee) * 100),
-        reason,
+        extensionGuaranteeDiscountBps: Math.round(
+          Number(form.get('extensionGuaranteeDiscount')) * 100,
+        ),
+        extensionDocumentDiscountBps: Math.round(
+          Number(form.get('extensionDocumentDiscount')) * 100,
+        ),
+        reason: form.get('reason'),
       });
       onSaved();
     } catch (e) {
@@ -60,6 +66,32 @@ export function PricingRules({
         מצטברים תואמים מתווספים לשיעור שנבחר. הסכומים והכללים ששימשו נשמרים בבקשה.
       </p>
       <fieldset disabled={!editable}>
+        <section className="pricing-rule">
+          <h4>הנחות להארכת ערבות</h4>
+          <p className="form-note">ההנחות חלות על החיוב של הארכת תוקף בלבד, כשהסכום נשאר זהה.</p>
+          <div className="form-grid">
+            <label>
+              הנחה בעמלת ערבות (%)
+              <NumberInput
+                name="extensionGuaranteeDiscount"
+                min={0}
+                max={100}
+                step={0.01}
+                defaultValue={(f.extensionGuaranteeDiscountBps ?? 0) / 100}
+              />
+            </label>
+            <label>
+              הנחה בעמלת עריכת מסמכים (%)
+              <NumberInput
+                name="extensionDocumentDiscount"
+                min={0}
+                max={100}
+                step={0.01}
+                defaultValue={(f.extensionDocumentDiscountBps ?? 0) / 100}
+              />
+            </label>
+          </div>
+        </section>
         <div className="form-grid">
           <label>
             בסיס ימים

@@ -67,6 +67,7 @@ export function ClaimRecovery({
           {data.recovery.reference}
         </p>
       )}
+      {data && !data.recovery && <p>טרם תועדה תוצאת הגבייה מהנערב.</p>}
       <ErrorBox message={error || failure} />
       {editable && !open && (
         <button type="button" className="button secondary" onClick={() => setOpen(true)}>
@@ -77,7 +78,11 @@ export function ClaimRecovery({
         <form className="record-form" onSubmit={save}>
           <div className="form-grid">
             <Field label="תוצאת הגבייה">
-              <SearchableSelect label="תוצאת הגבייה" value={outcome} onValueChange={(selection) => setOutcome(selection)}>
+              <SearchableSelect
+                label="תוצאת הגבייה"
+                value={outcome}
+                onValueChange={(selection) => setOutcome(selection)}
+              >
                 <option value="received">דמי החילוט התקבלו</option>
                 <option value="unpaid">לא התקבלו עד מועד התשלום</option>
               </SearchableSelect>

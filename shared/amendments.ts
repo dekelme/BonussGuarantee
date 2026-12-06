@@ -1,5 +1,13 @@
 import { z } from 'zod';
-import { dayCount, price, type Guarantee, type Pricing, type DocumentLink } from './domain';
+import {
+  dayCount,
+  price,
+  type Facility,
+  type Guarantee,
+  type Pricing,
+  type DocumentLink,
+} from './domain';
+import type { ExtensionDiscount, ExtensionDiscountRates } from './pricing';
 
 export const amendmentStatuses = {
   draft: 'טיוטה',
@@ -110,6 +118,56 @@ export function amendmentComparison(g: Guarantee, x: AmendmentInput): Pricing {
     vatBps: g.pricing.vatBps,
   });
 }
+
+export function isTermExtension(g: Guarantee, x: AmendmentInput) {
+  return x.kind === 'amend' && x.principalMinor === g.principalMinor && x.endsOn > g.endsOn;
+}
+
+export function suggestedAmendmentPricing(g: Guarantee, x: AmendmentInput, f: Facility | null) {
+  const guaranteeBps = f?.extensionGuaranteeDiscountBps ?? 0;
+  const documentBps = f?.extensionDocumentDiscountBps ?? 0;
+  if (
+    !f ||
+    !isTermExtension(g, x) ||
+    (!guaranteeBps && !documentBps && !g.pricing.extensionDiscount)
+  )
+    return amendmentComparison(g, x);
+  const firstExtensionDay = new Date(Date.parse(g.endsOn) + 86_400_000).toISOString().slice(0, 10);
+  const incremental = price(g.principalMinor, firstExtensionDay, x.endsOn, {
+    ...f,
+    annualRateBps: g.pricing.annualRateBps,
+    pricingRules: [],
+    pricingBasis: g.pricing.basis,
+    minFeeMinor: 0,
+  });
+  return approvedAmendmentPricing(
+    g,
+    x,
+    g.pricing.feeMinor + incremental.feeMinor,
+    incremental.documentFeeMinor,
+    undefined,
+    f.minDocumentFeeMinor ?? 0,
+    { guaranteeBps, documentBps },
+  );
+}
+
+function applyExtensionDiscount(
+  guaranteeBaseMinor: number,
+  documentBaseMinor: number,
+  rates: ExtensionDiscountRates,
+): ExtensionDiscount {
+  const discount = (amount: number, bps: number) =>
+    Number((BigInt(amount) * BigInt(bps) + 5000n) / 10000n);
+  return {
+    guaranteeBps: rates.guaranteeBps,
+    documentBps: rates.documentBps,
+    guaranteeBaseMinor,
+    documentBaseMinor,
+    guaranteeDiscountMinor: discount(guaranteeBaseMinor, rates.guaranteeBps),
+    documentDiscountMinor: discount(documentBaseMinor, rates.documentBps),
+  };
+}
+
 export function approvedAmendmentPricing(
   g: Guarantee,
   x: AmendmentInput,
@@ -117,16 +175,31 @@ export function approvedAmendmentPricing(
   additionalDocumentFeeMinor: number,
   minimumFeeMinor = g.pricing.minFeeMinor ?? (g.pricing.minimumApplied ? g.pricing.feeMinor : 0),
   minimumDocumentFeeMinor = g.pricing.minDocumentFeeMinor ?? 0,
+  extensionRates?: ExtensionDiscountRates,
 ): Pricing {
   minimumFeeMinor = Math.max(
     minimumFeeMinor,
     g.pricing.minFeeMinor ?? (g.pricing.minimumApplied ? g.pricing.feeMinor : 0),
   );
   feeMinor = Math.max(feeMinor, minimumFeeMinor);
-  const p = amendmentComparison(g, x),
-    documentFeeMinor =
-      g.pricing.documentFeeMinor +
-      Math.max(additionalDocumentFeeMinor, x.kind === 'amend' ? minimumDocumentFeeMinor : 0);
+  const p = amendmentComparison(g, x);
+  const additionalDocuments = Math.max(
+    additionalDocumentFeeMinor,
+    x.kind === 'amend' ? minimumDocumentFeeMinor : 0,
+  );
+  const extensionDiscount =
+    extensionRates && isTermExtension(g, x)
+      ? applyExtensionDiscount(
+          Math.max(0, feeMinor - Math.max(g.pricing.feeMinor, minimumFeeMinor)),
+          additionalDocuments,
+          extensionRates,
+        )
+      : undefined;
+  feeMinor -= extensionDiscount?.guaranteeDiscountMinor ?? 0;
+  const documentFeeMinor =
+    g.pricing.documentFeeMinor +
+    additionalDocuments -
+    (extensionDiscount?.documentDiscountMinor ?? 0);
   const vatMinor = Math.round(((feeMinor + documentFeeMinor) * g.pricing.vatBps) / 10000);
   return {
     ...p,
@@ -138,6 +211,7 @@ export function approvedAmendmentPricing(
     documentFeeMinor,
     vatMinor,
     totalMinor: feeMinor + documentFeeMinor + vatMinor,
+    extensionDiscount,
   };
 }
 export const amendmentDocumentKinds = [

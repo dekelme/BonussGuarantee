@@ -169,7 +169,9 @@ export function GuaranteeDetail({
   );
   const canRegisterIssuance =
     !!data?.workflow.readyToIssue && (!shouldReserveNumber || !!reservedNumber);
-  const additional = actions.filter((a) => a !== next && a !== 'issue' && a !== 'payment');
+  const additional = actions.filter(
+    (a) => a !== next && !['issue', 'payment', 'settleClaim'].includes(a),
+  );
   const priority = g ? (nextWorkflowItems[g.status] ?? []) : [];
   const nextCheck = data && nextWorkflowCheck(data.workflow, priority);
   const nextTab = data?.workflow.readyToIssue

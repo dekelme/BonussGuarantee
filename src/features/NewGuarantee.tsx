@@ -1388,7 +1388,8 @@ export function NewGuarantee({
           <div className="modal-body">
             <p>
               סכום הבקשה הוא {money(form.principalMinor)} והיתרה הפנויה היא{' '}
-              {money(f?.availableMinor ?? 0)}.
+              {money(f?.availableMinor ?? 0)}. החריגה היא{' '}
+              {money(form.principalMinor - (f?.availableMinor ?? 0))}.
             </p>
             <p>אפשר להמשיך ולהגיש את הבקשה לאישור חריגה. היא תשריין קפסיטי רק לאחר אישור מנהל.</p>
           </div>
