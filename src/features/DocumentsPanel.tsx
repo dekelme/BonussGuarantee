@@ -33,6 +33,12 @@ const kinds = [
   'החזרה',
   'אחר',
 ];
+const guaranteeDocumentLabels: Record<string, string> = {
+  'טיוטת ערבות': 'טיוטת ערבות חדשה לבדיקה',
+  'נוסח ערבות': 'נוסח ערבות חדש לבדיקה',
+  'אישור נוסח': 'עותק של נוסח שכבר אושר',
+  'אישור נוסח חתום': 'נוסח מאושר וחתום מהלקוח',
+};
 
 export function DocumentsPanel({
   entityId,
@@ -135,7 +141,7 @@ export function DocumentsPanel({
                 <option value="">בחירת סוג מסמך</option>
                 {(entityType === 'amendment' ? amendmentDocumentKinds : kinds).map((kind) => (
                   <option value={kind} key={kind}>
-                    {kind}
+                    {entityType === 'guarantee' ? (guaranteeDocumentLabels[kind] ?? kind) : kind}
                   </option>
                 ))}
               </SearchableSelect>

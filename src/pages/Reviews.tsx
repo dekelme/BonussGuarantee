@@ -122,7 +122,7 @@ export function Reviews({
                     <td>{reviewScopes[t.scope]}</td>
                     <td>{t.assigneeName}</td>
                     <td>
-                      {t.returned
+                      {t.decision === 'returned'
                         ? 'הוחזרה לתפעול'
                         : !t.current
                           ? 'נדרשת בדיקה חדשה'

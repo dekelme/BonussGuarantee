@@ -150,7 +150,7 @@ paymentNotices.get('/guarantees/:id/signer-checklist', async (c) => {
   const review = (scope: 'underwriting' | 'legal') => {
     const task = state.tasks.find((t) => t.scope === scope);
     if (!task) return 'לא הוגדר כנדרש';
-    if (!state.current) return 'נדרש אישור מעודכן';
+    if (task.current === 0) return 'נדרש אישור מעודכן';
     return [
       task.decision === 'approved'
         ? 'אושר'

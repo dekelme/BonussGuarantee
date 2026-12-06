@@ -107,6 +107,7 @@ issuance.post('/guarantees/:id/wording-review', async (c) => {
   if (!canReviewRecord(user, document.actor)) deny('מעלה הנוסח אינו יכול לאשר את הנוסח שהעלה', 403);
   const state = await getIssuanceReadiness(c.env.DB, id);
   if (state?.draftId !== x.documentId) deny('יש לבדוק את גרסת הנוסח האחרונה שקושרה', 422);
+  if (state.wordingApproved) deny('הנוסח הנוכחי כבר אושר. לבדיקה חדשה יש לצרף נוסח חדש.', 409);
   const reviewId = crypto.randomUUID();
   await c.env.DB.batch(
     versionedStatements(c.env.DB, 'requests', id, x.version, [

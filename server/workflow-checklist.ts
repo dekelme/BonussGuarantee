@@ -12,7 +12,7 @@ export async function getWorkflowChecklist(
   reviews: ReviewState,
 ): Promise<WorkflowChecklist> {
   if (!['draft', 'approval', 'payment', 'ready'].includes(g.status))
-    return { items: [], readyToIssue: false };
+    return { items: [], readyForNumber: false, readyToIssue: false };
   const [facility, issuance, profile, signatures, creator, flags] = await Promise.all([
     getFacility(db, g.facilityId),
     getIssuanceReadiness(db, g.id),
@@ -97,11 +97,11 @@ export async function getWorkflowChecklist(
     'בדיקות חיתום ומשפט שנדרשו',
     !!reviews.ready,
     reviews.tasks
-      .filter((t) => !t.decision)
+      .filter((t) => !t.decision || t.current === 0)
       .map((t) => t.assigneeName)
       .join(', ') || 'חיתום / משפטי',
     'reviews',
-    !reviews.current && reviews.roundId ? 'התנאים או הנוסח השתנו; נדרש סבב בדיקה מעודכן' : '',
+    !reviews.current && reviews.roundId ? 'יש לחדש את הבדיקה שסומנה בכרטיס האישורים' : '',
   );
   add(
     'approval',
@@ -130,9 +130,12 @@ export async function getWorkflowChecklist(
     g.fronterId ? '' : 'אופציונלי בערבות ללא פרונטר',
     !g.fronterId,
   );
+  const readyForNumber =
+    ['payment', 'ready'].includes(g.status) &&
+    items.every((item) => item.done || item.optional || item.id === 'evidence');
   return {
     items,
-    readyToIssue:
-      ['payment', 'ready'].includes(g.status) && items.every((item) => item.done || item.optional),
+    readyForNumber,
+    readyToIssue: readyForNumber && (!g.fronterId || !!issuance?.evidenceId),
   };
 }

@@ -36,6 +36,7 @@ import { NewGuarantee } from './NewGuarantee';
 import { CustomerCredit } from './CustomerCredit';
 import { ManualFeeForm } from './ManualFeeForm';
 import { ClaimRecovery } from './ClaimRecovery';
+import { rolePreviewHeaders } from './role-preview/state';
 import { isReleaseAction, releaseEligibleOn } from '../../shared/release';
 import { today } from '../../shared/domain';
 const workflowActions: Record<string, ChangeInput['action']> = {
@@ -119,6 +120,35 @@ export function GuaranteeDetail({
   const [editingDraft, setEditingDraft] = useState(false);
   const g = data?.guarantee;
   const role = bootstrap.user.role;
+  const [numberResult, setNumberResult] = useState<{ id: string; number: string }>();
+  const [numberError, setNumberError] = useState('');
+  const [numberRetry, setNumberRetry] = useState(0);
+  const requestVersion = g?.id === id ? g.version : undefined;
+  const reservedNumber =
+    g?.reservedNumber ?? (numberResult?.id === id ? numberResult.number : undefined);
+  const shouldReserveNumber =
+    !!data?.workflow.readyForNumber &&
+    !g?.number &&
+    !reservedNumber &&
+    can(role, 'write') &&
+    !Object.keys(rolePreviewHeaders('/guarantees')).length;
+  useEffect(() => {
+    if (loading || !shouldReserveNumber || !requestVersion) return;
+    let active = true;
+    setNumberError('');
+    api<{ number: string }>(`/guarantees/${encodeURIComponent(id)}/reserve-number`, {
+      version: requestVersion,
+    })
+      .then(({ number }) => {
+        if (active) setNumberResult({ id, number });
+      })
+      .catch((error: Error) => {
+        if (active) setNumberError(error.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, loading, numberRetry, requestVersion, shouldReserveNumber]);
   const facility = bootstrap.facilities.find((f) => f.id === g?.facilityId);
   const restrictions = facility?.committeeRequired ? facility.committee?.restrictions : '';
   const actions = g
@@ -137,6 +167,8 @@ export function GuaranteeDetail({
       ['submit', 'approve', 'payment', 'issue'].includes(a) &&
       (a !== 'payment' || g?.status !== 'active' || g.paymentDeferred),
   );
+  const canRegisterIssuance =
+    !!data?.workflow.readyToIssue && (!shouldReserveNumber || !!reservedNumber);
   const additional = actions.filter((a) => a !== next && a !== 'issue' && a !== 'payment');
   const priority = g ? (nextWorkflowItems[g.status] ?? []) : [];
   const nextCheck = data && nextWorkflowCheck(data.workflow, priority);
@@ -224,9 +256,9 @@ export function GuaranteeDetail({
                 <span>סכום הערבות</span>
                 <strong>{money(g.principalMinor)}</strong>
                 <small>{g.beneficiaryName}</small>
-                {!g.number && g.reservedNumber && (
+                {!g.number && reservedNumber && (
                   <small>
-                    מספר שמור להנפקה: <bdi>{g.reservedNumber}</bdi>
+                    מספר לקלף לפני הנפקה <bdi>{reservedNumber}</bdi>
                   </small>
                 )}
               </div>
@@ -349,7 +381,7 @@ export function GuaranteeDetail({
                   canOpen={canOpenCheck}
                   onOpen={openCheck}
                   onIssue={
-                    actions.includes('issue') && data!.workflow.readyToIssue
+                    actions.includes('issue') && canRegisterIssuance
                       ? () => openAction('issue', 'issuance')
                       : undefined
                   }
@@ -374,7 +406,7 @@ export function GuaranteeDetail({
               )}
               {tab !== 'reviews' && !data!.reviews.ready && (
                 <p className="info-box">
-                  נדרשת השלמת הבדיקות לפני מעבר לתשלום.{' '}
+                  נדרשת השלמת הבדיקות כדי להמשיך בתהליך.{' '}
                   <button className="button secondary" onClick={() => setTab('reviews')}>
                     צפייה באישורים ובהערות
                   </button>
@@ -630,7 +662,7 @@ export function GuaranteeDetail({
                   className="button primary"
                   disabled={
                     (['approve', 'payment', 'issue'].includes(next) && !data!.reviews.ready) ||
-                    (next === 'issue' && !data!.workflow.readyToIssue)
+                    (next === 'issue' && !canRegisterIssuance)
                   }
                   onClick={() => openAction(next)}
                 >
@@ -638,44 +670,30 @@ export function GuaranteeDetail({
                   <ArrowLeft size={16} />
                 </button>
               )}
-              {g.status === 'payment' &&
-                actions.includes('issue') &&
-                data!.workflow.readyToIssue && (
-                  <button
-                    type="button"
-                    className="button secondary"
-                    onClick={() => openAction('issue')}
-                  >
-                    הנפקה לפני תיעוד תשלום
-                  </button>
-                )}
-              {!g.reservedNumber &&
-                actions.includes('issue') &&
-                !data!.workflow.items.some(
-                  (item) => !item.done && !item.optional && item.id !== 'evidence',
-                ) && (
-                  <button
-                    type="button"
-                    className="button secondary"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      setActionError('');
-                      try {
-                        await api(`/guarantees/${encodeURIComponent(id)}/reserve-number`, {
-                          version: g.version,
-                        });
-                        onChanged();
-                      } catch (e) {
-                        setActionError((e as Error).message);
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    הקצאת מספר לערבות
-                  </button>
-                )}
+              {g.status === 'payment' && actions.includes('issue') && canRegisterIssuance && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={() => openAction('issue')}
+                >
+                  הנפקה לפני תיעוד תשלום
+                </button>
+              )}
+              {shouldReserveNumber &&
+                (numberError ? (
+                  <div className="inline-actions">
+                    <ErrorBox message={numberError} />
+                    <button
+                      type="button"
+                      className="button secondary"
+                      onClick={() => setNumberRetry((attempt) => attempt + 1)}
+                    >
+                      ניסיון חוזר להקצאת מספר
+                    </button>
+                  </div>
+                ) : (
+                  <small role="status">מקצה מספר לקלף הערבות…</small>
+                ))}
               <small>כל פעולה נשמרת בהיסטוריית הערבות</small>
             </footer>
           </>

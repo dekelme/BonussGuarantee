@@ -326,6 +326,16 @@ try {
   }
   await transition('אישור הבקשה');
   await transition('קליטת תשלום');
+  await page.getByText('מספר לקלף לפני הנפקה', { exact: false }).waitFor();
+  const beforeIssue = (await api('/guarantees/' + id)).data.guarantee;
+  assert.equal(beforeIssue.status, 'ready');
+  assert.equal(beforeIssue.number, null);
+  assert.match(beforeIssue.reservedNumber, /\S+-\d+$/);
+  await openRequest('issuance');
+  await page.getByText(beforeIssue.reservedNumber, { exact: true }).waitFor();
+  check(
+    'The physical guarantee number is allocated automatically and survives a reload before issuance',
+  );
   if (fronterId) {
     assert(await button('רישום הנפקה').isDisabled());
     check('Issue with a fronter is blocked until the external signed document is verified');
@@ -350,7 +360,9 @@ try {
     assert(await button('רישום הנפקה').isEnabled());
   }
   await transition('רישום הנפקה');
-  assert.equal((await api('/guarantees/' + id)).data.guarantee.status, 'active');
+  const afterIssue = (await api('/guarantees/' + id)).data.guarantee;
+  assert.equal(afterIssue.status, 'active');
+  assert.equal(afterIssue.number, beforeIssue.reservedNumber);
   check(fronterId ? 'Issued with verified fronter evidence' : 'Issued without fronter evidence');
   const savedCopyDraft = (await api('/request-form-draft')).data.draft;
   await button('בקשה חדשה על בסיס ערבות זו').click();

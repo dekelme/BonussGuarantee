@@ -570,35 +570,51 @@ guarantees.post('/guarantees/:id/reserve-number', async (c) => {
   if (!g) deny('הערבות לא נמצאה', 404);
   if (g.number || g.reservedNumber) return c.json({ number: g.number ?? g.reservedNumber });
   const workflow = await getWorkflowChecklist(db, g, await getReviewState(db, id));
-  if (
-    !['payment', 'ready'].includes(g.status) ||
-    workflow.items.some((item) => !item.done && !item.optional && item.id !== 'evidence')
-  )
-    deny('יש להשלים את בדיקות החובה ואישור הנוסח לפני הקצאת מספר', 422);
+  if (!workflow.readyForNumber) deny('יש להשלים את בדיקות החובה ואישור הנוסח לפני הקצאת מספר', 422);
   const missing = 'NOT EXISTS(SELECT 1 FROM guarantee_number_reservations WHERE requestId=?)';
-  await db.batch(
-    versionedStatements(db, 'requests', id, version, [
-      db
-        .prepare(`UPDATE sqlite_sequence SET seq=seq+1 WHERE name='guarantees' AND ${missing}`)
-        .bind(id),
-      db
-        .prepare(
-          `INSERT INTO guarantee_number_reservations(requestId,sequence,number)
+  try {
+    await db.batch(
+      versionedStatements(
+        db,
+        'requests',
+        id,
+        version,
+        guardedStatements(
+          db,
+          `SELECT 1 FROM issuance_readiness i JOIN workflow_review_readiness w ON w.requestId=i.requestId
+       WHERE i.requestId=? AND i.wordingApproved=1 AND w.ready=1 AND ${missing}`,
+          [id, id],
+          [
+            db
+              .prepare(
+                `UPDATE sqlite_sequence SET seq=seq+1 WHERE name='guarantees' AND ${missing}`,
+              )
+              .bind(id),
+            db
+              .prepare(
+                `INSERT INTO guarantee_number_reservations(requestId,sequence,number)
       SELECT r.id,s.seq,COALESCE(json_extract(cfg.value,'$.prefixes.'||r.type),'BG')
       ||'-'||printf('%0*d',json_extract(cfg.value,'$.digits'),s.seq)
       FROM requests r JOIN system_settings cfg ON cfg.key='numbering' JOIN sqlite_sequence s ON s.name='guarantees'
       WHERE r.id=? AND ${missing}`,
-        )
-        .bind(id, id),
-      eventStatement(db, {
-        entityType: 'guarantee',
-        entityId: id,
-        actor: user.id,
-        action: 'הקצאת מספר לפני הנפקה',
-        reason: 'מספר למסמך הערבות',
-      }),
-    ]),
-  );
+              )
+              .bind(id, id),
+            eventStatement(db, {
+              entityType: 'guarantee',
+              entityId: id,
+              actor: user.id,
+              action: 'הקצאת מספר לפני הנפקה',
+              reason: 'מספר למסמך הערבות',
+            }),
+          ],
+        ),
+      ),
+    );
+  } catch (error) {
+    const saved = await getGuarantee(db, id);
+    if (!saved?.number && !saved?.reservedNumber) throw error;
+    return c.json({ number: saved.number ?? saved.reservedNumber });
+  }
   return c.json({ number: (await getGuarantee(db, id))?.reservedNumber });
 });
 guarantees.post('/guarantees/:id/actions', async (c) => {

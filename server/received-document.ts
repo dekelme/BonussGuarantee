@@ -14,7 +14,16 @@ export async function receivedDocumentStatements(
   receipt: ReceivedDocument,
 ) {
   if (receipt.signedOn > today()) deny('תאריך חתימה אינו יכול להיות בעתיד', 422);
-  const sourceId = crypto.randomUUID(),
+  const existingWording =
+    kind === 'draft'
+      ? await db
+          .prepare(
+            "SELECT sourceId FROM customer_document_sources WHERE requestId=? AND kind='draft'",
+          )
+          .bind(requestId)
+          .first<{ sourceId: string }>()
+      : null;
+  const sourceId = existingWording?.sourceId ?? crypto.randomUUID(),
     documentId = crypto.randomUUID(),
     signatureId = crypto.randomUUID();
   const statements: D1PreparedStatement[] = [];
@@ -25,10 +34,9 @@ export async function receivedDocumentStatements(
       : kind === 'assignment'
         ? 'המחאת זכות חתומה'
         : `${templateKinds[kind]} חתום`;
-  for (const [id, docKind] of [
-    [documentId, signedKind],
-    [sourceId, templateKinds[kind]],
-  ]) {
+  const records = [[documentId, signedKind]];
+  if (!existingWording) records.push([sourceId, templateKinds[kind]]);
+  for (const [id, docKind] of records) {
     statements.push(
       db
         .prepare(

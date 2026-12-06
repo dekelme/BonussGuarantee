@@ -32,6 +32,7 @@ export interface ReviewTask {
   decidedAt: string | null;
   createdAt: string;
   instructions: string;
+  current?: number;
 }
 export interface ReviewState {
   ready: number;

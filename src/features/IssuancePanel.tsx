@@ -42,6 +42,7 @@ export function IssuancePanel({
   const beforeIssue = ['draft', 'approval', 'payment', 'ready'].includes(g.status);
   const canReview =
     beforeIssue &&
+    !state?.wordingApproved &&
     can(user.role, 'approve') &&
     canReviewRecord(user, g.createdBy) &&
     draft &&

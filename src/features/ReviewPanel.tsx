@@ -40,11 +40,13 @@ export function ReviewTaskRows({ tasks }: { tasks: ReviewTask[] }) {
               <td>{reviewScopes[t.scope]}</td>
               <td>{t.assigneeName}</td>
               <td>
-                {t.decision === 'approved'
-                  ? 'אושר'
-                  : t.decision === 'returned'
-                    ? 'הוחזר להבהרות'
-                    : 'ממתין לבדיקה'}
+                {t.current === 0
+                  ? 'נדרשת בדיקה מחדש'
+                  : t.decision === 'approved'
+                    ? 'אושר'
+                    : t.decision === 'returned'
+                      ? 'הוחזר להבהרות'
+                      : 'ממתין לבדיקה'}
               </td>
               <td>{t.actorName ?? '—'}</td>
               <td>{t.decidedAt ? new Date(t.decidedAt).toLocaleString('he-IL') : '—'}</td>
@@ -77,7 +79,11 @@ export function ReviewPanel({
 }) {
   const reviewers = useApi<User[]>('/reviewers');
   const [selected, setSelected] = useState<Partial<Record<ReviewScope, string>>>(() =>
-    Object.fromEntries(state.tasks.map((t) => [t.scope, t.assigneeId])),
+    Object.fromEntries(
+      state.tasks
+        .filter((t) => t.current === 0 || t.decision === 'returned')
+        .map((t) => [t.scope, t.assigneeId]),
+    ),
   );
   const [reason, setReason] = useState(''),
     [error, setError] = useState(''),
@@ -86,13 +92,22 @@ export function ReviewPanel({
   const [decision, setDecision] = useState<'approved' | 'returned'>('approved');
   const [comment, setComment] = useState('');
   const prePayment = ['draft', 'approval'].includes(g.status);
+  const afterApproval = ['payment', 'ready'].includes(g.status);
+  const retainedScopes = new Set(
+    state.tasks.filter((t) => t.current && t.decision === 'approved').map((t) => t.scope),
+  );
+  const selectedTasks = Object.entries(selected)
+    .filter(([scope, id]) => id && !retainedScopes.has(scope as ReviewScope))
+    .map(([scope, assigneeId]) => ({ scope, assigneeId }));
   useEffect(() => {
-    if (workflowTarget?.id !== 'reviews' || !prePayment || state.returned || !state.current) return;
-    const task = state.tasks.find((t) => !t.decision && canDecideReview(user, t, g.createdBy));
+    if (workflowTarget?.id !== 'reviews' || !(prePayment || afterApproval) || state.returned)
+      return;
+    const task = state.tasks.find(
+      (t) => t.current && !t.decision && canDecideReview(user, t, g.createdBy),
+    );
     if (task) setDecisionTask(task);
-  }, [workflowTarget, prePayment, state, user, g.createdBy]);
-  const reopening =
-    ['payment', 'ready'].includes(g.status) && ['manager', 'admin'].includes(user.role);
+  }, [workflowTarget, prePayment, afterApproval, state, user, g.createdBy]);
+  const reopening = afterApproval && ['manager', 'admin'].includes(user.role);
   const mayConfigure =
     (prePayment || reopening) &&
     can(user.role, 'write') &&
@@ -105,9 +120,7 @@ export function ReviewPanel({
       await api(`/guarantees/${g.id}/reviews`, {
         version: g.version,
         reason,
-        tasks: Object.entries(selected)
-          .filter(([, id]) => id)
-          .map(([scope, assigneeId]) => ({ scope, assigneeId })),
+        tasks: selectedTasks,
       });
       setReason('');
       onChanged();
@@ -196,12 +209,10 @@ export function ReviewPanel({
             {state.returned
               ? 'הבקשה הוחזרה לתפעול. יש לתקן ולהגיש סבב בדיקה חדש.'
               : !state.current
-                ? 'תנאי הבקשה השתנו מאז השליחה. יש להגיש סבב בדיקה חדש.'
+                ? 'יש לשלוח מחדש את הבדיקה שסומנה. האישורים שבתוקף נשמרים.'
                 : state.ready
                   ? 'כל הבדיקות הנדרשות אושרו. ניתן להמשיך לאישור העסקי ולתשלום.'
-                  : state.tasks.every((t) => t.decision === 'approved')
-                    ? 'אישור הנוסח אינו תואם למסמך הנוכחי. יש להגיש סבב בדיקה חדש.'
-                    : 'הבקשה ממתינה להשלמת הבדיקות הנדרשות.'}
+                  : 'הבקשה ממתינה להשלמת הבדיקות הנדרשות.'}
           </p>
           <ReviewTaskRows tasks={state.tasks} />
           <p className="form-note">
@@ -209,11 +220,10 @@ export function ReviewPanel({
             {state.tasks[0]?.instructions}
           </p>
           <div className="inline-actions">
-            {prePayment &&
+            {(prePayment || afterApproval) &&
               !state.returned &&
-              !!state.current &&
               state.tasks
-                .filter((t) => !t.decision && canDecideReview(user, t, g.createdBy))
+                .filter((t) => t.current && !t.decision && canDecideReview(user, t, g.createdBy))
                 .map((t) => (
                   <button
                     key={t.id}
@@ -282,37 +292,39 @@ export function ReviewPanel({
           </div>
         </form>
       )}
-      {mayConfigure && (
+      {mayConfigure && retainedScopes.size < Object.keys(reviewScopes).length && (
         <form className="entity-form" onSubmit={send}>
           <h4>{state.roundId ? 'שליחה לסבב בדיקה חדש' : 'הגדרת בדיקות ושליחה'}</h4>
           {reopening && (
             <p className="info-box">
-              שליחה לסבב חדש תחזיר את הבקשה לתפעול ותצריך אישור עסקי מחדש. תיעוד התשלום הקודם נשמר
-              ויש לבדוק את ההתחשבנות לפני גבייה נוספת.
+              אפשר לשלוח את הבדיקה הנדרשת ולהמשיך מאותו שלב לאחר אישורה. התשלום שתועד נשמר.
             </p>
           )}
           <div className="form-grid">
-            {Object.entries(reviewScopes).map(([scope, label]) => (
-              <Field key={scope} label={label}>
-                <SearchableSelect
-                  label={label}
-                  value={selected[scope as ReviewScope] ?? ''}
-                  onValueChange={(nextValue) => setSelected({ ...selected, [scope]: nextValue })}
-                >
-                  <option value="">לא נדרש</option>
-                  {reviewers.data
-                    ?.filter(
-                      (u) =>
-                        canReviewScope(u, scope as ReviewScope) && canReviewRecord(u, g.createdBy),
-                    )
-                    .map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name}
-                      </option>
-                    ))}
-                </SearchableSelect>
-              </Field>
-            ))}
+            {Object.entries(reviewScopes)
+              .filter(([scope]) => !retainedScopes.has(scope as ReviewScope))
+              .map(([scope, label]) => (
+                <Field key={scope} label={label}>
+                  <SearchableSelect
+                    label={label}
+                    value={selected[scope as ReviewScope] ?? ''}
+                    onValueChange={(nextValue) => setSelected({ ...selected, [scope]: nextValue })}
+                  >
+                    <option value="">ללא שליחה</option>
+                    {reviewers.data
+                      ?.filter(
+                        (u) =>
+                          canReviewScope(u, scope as ReviewScope) &&
+                          canReviewRecord(u, g.createdBy),
+                      )
+                      .map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name}
+                        </option>
+                      ))}
+                  </SearchableSelect>
+                </Field>
+              ))}
           </div>
           <Field label="הנחיות לבדיקה *">
             <textarea
@@ -323,10 +335,7 @@ export function ReviewPanel({
               maxLength={2000}
             />
           </Field>
-          <button
-            className="button primary"
-            disabled={busy || !Object.values(selected).some(Boolean)}
-          >
+          <button className="button primary" disabled={busy || !selectedTasks.length}>
             שליחה לבדיקות
           </button>
           {reviewers.loading && <Loading />}

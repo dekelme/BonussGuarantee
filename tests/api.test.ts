@@ -1252,7 +1252,7 @@ describe('Authenticated application integration', () => {
       ).status,
     ).toBe(200);
   });
-  it('invalidates signed generated documents after legal changes while tracking-only edits retain approvals', async () => {
+  it('retains wording approval until a new draft even if changes require a fresh customer signature', async () => {
     const admin = await login('admin');
     const { id } = (await (await request('/guarantees', input, admin)).json()) as { id: string };
     const data = {
@@ -1357,7 +1357,7 @@ describe('Authenticated application integration', () => {
     expect(
       db.prepare('SELECT wordingApproved FROM issuance_readiness WHERE requestId=?').get(id)
         ?.wordingApproved,
-    ).toBe(0);
+    ).toBe(1);
     expect(
       db
         .prepare(
@@ -1489,6 +1489,7 @@ describe('Authenticated application integration', () => {
         workflow: import('../shared/workflow-checklist').WorkflowChecklist;
       };
       expect(workflow.readyToIssue).toBe(!hasFronter);
+      expect(workflow.readyForNumber).toBe(true);
       expect(workflow.items.find((item) => item.id === 'evidence')).toMatchObject({
         optional: !hasFronter,
         done: false,
@@ -1496,6 +1497,16 @@ describe('Authenticated application integration', () => {
       expect((await issuanceAlerts(env.DB, today())).some((alert) => alert.entityId === id)).toBe(
         hasFronter,
       );
+      const reserve = () => request(`/guarantees/${id}/reserve-number`, { version: 3 }, operator);
+      const reservation = await reserve();
+      expect(reservation.status, await reservation.clone().text()).toBe(200);
+      const reserved = (await reservation.json()) as { number: string };
+      expect(await (await reserve()).json()).toEqual(reserved);
+      expect(reserved.number).toMatch(/^BG-/);
+      expect(db.prepare('SELECT number FROM guarantees WHERE requestId=?').get(id)).toBeUndefined();
+      expect(db.prepare('SELECT status FROM requests WHERE id=?').get(id)?.status).toBe('ready');
+      const print = await request(`/guarantees/${id}/signer-checklist`, undefined, operator);
+      expect(await print.text()).toContain(reserved.number);
       if (hasFronter) {
         expect((await action('issue', 3, operator)).status).toBe(422);
         expect(() => db.prepare("UPDATE requests SET status='active' WHERE id=?").run(id)).toThrow(
@@ -1524,28 +1535,15 @@ describe('Authenticated application integration', () => {
             )
             .get(id)?.n,
         ).toBe(0);
-        const reservation = await request(
-          `/guarantees/${id}/reserve-number`,
-          { version: 3 },
-          operator,
-        );
-        expect(reservation.status, await reservation.clone().text()).toBe(200);
-        const reserved = (await reservation.json()) as { number: string };
-        expect(reserved.number).toMatch(/^BG-/);
-        expect(
-          db.prepare('SELECT number FROM guarantees WHERE requestId=?').get(id),
-        ).toBeUndefined();
-        expect(
-          await (
-            await request(`/guarantees/${id}/reserve-number`, { version: 3 }, operator)
-          ).json(),
-        ).toEqual(reserved);
       }
       expect((await action('issue', 3, operator)).status).toBe(200);
       expect(db.prepare('SELECT status FROM requests WHERE id=?').get(id)?.status).toBe('active');
+      expect(db.prepare('SELECT number FROM guarantees WHERE requestId=?').get(id)?.number).toBe(
+        reserved.number,
+      );
     },
   );
-  it('requires independent wording review and current terms before issuance', async () => {
+  it('requires independent wording review and preserves verified issuance after a filing reference change', async () => {
     const operator = await login('operator'),
       approver = await login('approver'),
       admin = await login('admin');
@@ -1591,13 +1589,11 @@ describe('Authenticated application integration', () => {
         .run(id),
     ).toThrow('ISSUANCE_DOCUMENTS_REQUIRED');
     db.prepare("UPDATE requests SET contractNumber='CHANGED' WHERE id=?").run(id);
-    expect((await issuanceAlerts(env.DB, today())).find((a) => a.entityId === id)?.title).toBe(
-      'נדרש אישור נוסח עדכני',
-    );
+    expect((await issuanceAlerts(env.DB, today())).find((a) => a.entityId === id)).toBeUndefined();
     expect(
       db.prepare('SELECT wordingApproved FROM issuance_readiness WHERE requestId=?').get(id)
         ?.wordingApproved,
-    ).toBe(0);
+    ).toBe(1);
     expect(
       (
         await request(
@@ -1606,7 +1602,7 @@ describe('Authenticated application integration', () => {
           operator,
         )
       ).status,
-    ).toBe(422);
+    ).toBe(200);
     expect(() =>
       db
         .prepare("UPDATE wording_reviews SET decision='rejected' WHERE id=?")
@@ -1615,7 +1611,7 @@ describe('Authenticated application integration', () => {
     expect(() => db.prepare('DELETE FROM issuance_evidence WHERE requestId=?').run(id)).toThrow(
       'IMMUTABLE_AUDIT',
     );
-    expect(db.prepare('SELECT COUNT(*) n FROM guarantees WHERE requestId=?').get(id)?.n).toBe(0);
+    expect(db.prepare('SELECT COUNT(*) n FROM guarantees WHERE requestId=?').get(id)?.n).toBe(1);
   });
   it('invalidates approval for a newer draft, rejects self review and verifies the signed document belongs to this guarantee', async () => {
     const operator = await login('operator'),
@@ -3799,14 +3795,20 @@ describe('October 13 non-red comments: parallel reviews and facility lifecycle',
         .get(id)?.n,
     ).toBe(1);
   });
-  it('invalidates approval when wording is replaced and lets a manager restart a paid request without losing payment evidence', async () => {
+  it('preserves both approvals on signed receipts and references, and renews only legal approval for a replacement draft', async () => {
+    db.exec("UPDATE users SET canUnderwrite=1 WHERE id='approver'");
     const operator = await login('operator'),
       manager = await login('manager'),
       approver = await login('approver');
     const id = await newRequest(operator);
-    await reviewDraft(id, operator);
-    let state = await startReviews(id, operator, [{ scope: 'legal', assigneeId: 'manager' }]);
-    expect((await reviewDecision(id, state.tasks[0].id, manager)).status).toBe(200);
+    const draftId = await reviewDraft(id, operator);
+    const initial = await startReviews(id, operator);
+    const underwriting = initial.tasks.find((t) => t.scope === 'underwriting')!;
+    expect((await reviewDecision(id, underwriting.id, approver)).status).toBe(200);
+    expect(
+      (await reviewDecision(id, initial.tasks.find((t) => t.scope === 'legal')!.id, manager))
+        .status,
+    ).toBe(200);
     expect(
       (
         await request(
@@ -3830,6 +3832,59 @@ describe('October 13 non-red comments: parallel reviews and facility lifecycle',
         )
       ).status,
     ).toBe(200);
+    const detailPath = `/guarantees/${id}`;
+    const confirm = async (route: string, body: object, status: number) => {
+      const response = await request(detailPath + route, body, operator);
+      expect(response.status, await response.clone().text()).toBe(status);
+    };
+    await confirm(
+      '/received-signed-document',
+      { version: version(id), kind: 'fees', receipt: input.application },
+      201,
+    );
+    await confirm('/received-wording', { version: version(id), receipt: input.application }, 201);
+    await confirm(
+      '/document-data',
+      {
+        version: 0,
+        requestVersion: version(id),
+        data: { ...emptyDocumentData(), agreementReference: 'RECORDED-LATER' },
+        reason: 'Added the agreement number',
+      },
+      200,
+    );
+    const approvedDocument = await request(
+      '/documents',
+      {
+        entityId: id,
+        entityType: 'guarantee',
+        name: 'Approved copy',
+        kind: 'אישור נוסח',
+        url: 'https://example.test/approved-wording',
+        version: 1,
+      },
+      operator,
+    );
+    expect(approvedDocument.status).toBe(201);
+    expect(db.prepare('SELECT status,paymentReference FROM requests WHERE id=?').get(id)).toEqual({
+      status: 'ready',
+      paymentReference: 'REAL-RECEIPT',
+    });
+    expect(
+      db
+        .prepare('SELECT draftId,wordingApproved FROM issuance_readiness WHERE requestId=?')
+        .get(id),
+    ).toEqual({ draftId, wordingApproved: 1 });
+    expect(
+      db.prepare('SELECT ready FROM workflow_review_readiness WHERE requestId=?').get(id)?.ready,
+    ).toBe(1);
+    expect(
+      db
+        .prepare(
+          'SELECT DISTINCT kind FROM current_customer_signatures WHERE requestId=? ORDER BY kind',
+        )
+        .all(id),
+    ).toEqual([{ kind: 'draft' }, { kind: 'fees' }, { kind: 'request' }]);
     await reviewDraft(id, operator, 2);
     expect(
       db.prepare('SELECT ready FROM workflow_review_readiness WHERE requestId=?').get(id)?.ready,
@@ -3847,17 +3902,76 @@ describe('October 13 non-red comments: parallel reviews and facility lifecycle',
         )
       ).status,
     ).toBe(422);
-    state = await startReviews(id, manager, [{ scope: 'legal', assigneeId: 'manager' }]);
+    const state = await startReviews(id, manager, [{ scope: 'legal', assigneeId: 'manager' }]);
     expect(db.prepare('SELECT status,paymentReference FROM requests WHERE id=?').get(id)).toEqual({
-      status: 'draft',
+      status: 'ready',
       paymentReference: 'REAL-RECEIPT',
     });
-    expect((await reviewDecision(id, state.tasks[0].id, manager)).status).toBe(200);
+    expect(state.tasks.find((t) => t.scope === 'underwriting')).toMatchObject({
+      id: underwriting.id,
+      decision: 'approved',
+      current: 1,
+    });
+    expect(
+      (await reviewDecision(id, state.tasks.find((t) => t.scope === 'legal')!.id, manager)).status,
+    ).toBe(200);
     db.prepare('UPDATE requests SET notes=? WHERE id=?').run('New underwriting information', id);
     expect(
       db.prepare('SELECT current,ready FROM workflow_review_readiness WHERE requestId=?').get(id),
-    ).toEqual({ current: 0, ready: 0 });
-  });
+    ).toEqual({ current: 1, ready: 1 });
+  }, 20000);
+
+  it('invalidates only underwriting for each material change and keeps legal approval after a terms rollback', async () => {
+    const operator = await login('operator'),
+      manager = await login('manager');
+    db.exec(
+      "INSERT INTO companies(id,name,registration,groupName,industry) VALUES('c2','Another company','987654321','Group','build'); INSERT INTO beneficiaries(id,name,kind) VALUES('b2','Another beneficiary','private');",
+    );
+    const id = await newRequest(operator);
+    await reviewDraft(id, operator);
+    const tasks = [
+      { scope: 'underwriting', assigneeId: 'manager' },
+      { scope: 'legal', assigneeId: 'manager' },
+    ];
+    const initial = await startReviews(id, operator, tasks);
+    const legal = initial.tasks.find((t) => t.scope === 'legal')!;
+    expect((await reviewDecision(id, legal.id, manager)).status).toBe(200);
+    let underwriting = initial.tasks.find((t) => t.scope === 'underwriting')!;
+    expect((await reviewDecision(id, underwriting.id, manager)).status).toBe(200);
+    const mutate = [
+      ['type', 'performance', 'bid'],
+      ['principalMinor', input.principalMinor, input.principalMinor - 100],
+      ['startsOn', input.startsOn, '2027-01-02'],
+      ['endsOn', input.endsOn, '2027-07-02'],
+      ['companyId', input.companyId, 'c2'],
+      ['beneficiaryId', input.beneficiaryId, 'b2'],
+      ['additionalBeneficiaryIds', '[]', '["b2"]'],
+    ] as const;
+    const statuses = () =>
+      db
+        .prepare('SELECT scope,current FROM current_review_tasks WHERE requestId=? ORDER BY scope')
+        .all(id);
+    for (const [field, previous, revised] of mutate) {
+      const update = db.prepare(`UPDATE requests SET ${field}=? WHERE id=?`);
+      update.run(revised, id);
+      expect(statuses(), field).toEqual([
+        { scope: 'legal', current: 1 },
+        { scope: 'underwriting', current: 0 },
+      ]);
+      update.run(previous, id);
+      expect(statuses(), field).toEqual([
+        { scope: 'legal', current: 1 },
+        { scope: 'underwriting', current: 0 },
+      ]);
+      const renewed = await startReviews(id, operator, [tasks[0]]);
+      expect(renewed.tasks.find((t) => t.scope === 'legal')).toMatchObject({
+        id: legal.id,
+        current: 1,
+      });
+      underwriting = renewed.tasks.find((t) => t.scope === 'underwriting')!;
+      expect((await reviewDecision(id, underwriting.id, manager)).status).toBe(200);
+    }
+  }, 20000);
   it('enforces reviewer scopes, assignment, independent approval and active accounts', async () => {
     const operator = await login('operator'),
       approver = await login('approver'),

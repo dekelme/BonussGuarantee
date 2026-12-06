@@ -36,18 +36,18 @@ documentWorkflow.get('/guarantees/:id/document-workflow', async (c) => {
   if (!g) deny('הערבות לא נמצאה', 404);
   const profile = await getDocumentProfile(c.env.DB, id);
   const sources = await c.env.DB.prepare(
-    "SELECT id,kind FROM documents WHERE entityType='guarantee' AND entityId=? ORDER BY rowid DESC",
+    'SELECT sourceId,kind FROM customer_document_sources WHERE requestId=? AND sourceId IS NOT NULL',
   )
     .bind(id)
-    .all<{ id: string; kind: string }>();
-  const sourceIds: Partial<Record<keyof typeof templateKinds, string>> = {};
-  for (const kind of Object.keys(templateKinds) as (keyof typeof templateKinds)[]) {
-    sourceIds[kind] = sources.results.find(
-      (d) => d.kind === templateKinds[kind] || (kind === 'draft' && d.kind === 'נוסח ערבות'),
-    )?.id;
-  }
+    .all<{ sourceId: string; kind: keyof typeof templateKinds }>();
+  const sourceIds = Object.fromEntries(
+    sources.results.map(({ sourceId, kind }) => [kind, sourceId]),
+  );
   const signed = await c.env.DB.prepare(
-    'SELECT kind,sourceId,documentId,signerName,signedOn,createdAt FROM current_customer_signatures WHERE requestId=? ORDER BY createdAt DESC,id DESC',
+    `SELECT s.kind,src.sourceId,s.documentId,s.signerName,s.signedOn,s.createdAt
+     FROM current_customer_signatures s JOIN customer_document_sources src
+     ON src.requestId=s.requestId AND src.kind=s.kind
+     WHERE s.requestId=? ORDER BY s.createdAt DESC,s.id DESC`,
   )
     .bind(id)
     .all();

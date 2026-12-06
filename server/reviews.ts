@@ -8,15 +8,17 @@ import {
   type ReviewState,
   type ReviewTask,
 } from '../shared/reviews';
-import { wordingReviewStatement } from './issuance';
+import { getIssuanceReadiness, wordingReviewStatement } from './issuance';
 import { deny, requirePermission, pageNumber, type AppContext } from './http';
 import { eventStatement, getGuarantee, guardedStatements, versionedStatements } from './db';
 
 export const reviews = new Hono<AppContext>();
 const taskSelect = `SELECT t.id,t.roundId,rr.requestId,t.scope,t.assigneeId,u.name assigneeName,
- d.decision,a.name actorName,d.reason,d.createdAt decidedAt,rr.createdAt,rr.reason instructions
+ d.decision,a.name actorName,d.reason,d.createdAt decidedAt,rr.createdAt,rr.reason instructions,
+ COALESCE(ct.current,0) current,ct.id currentTaskId
  FROM review_tasks t JOIN review_rounds rr ON rr.id=t.roundId JOIN users u ON u.id=t.assigneeId
- LEFT JOIN review_decisions d ON d.taskId=t.id LEFT JOIN users a ON a.id=d.actor`;
+ LEFT JOIN review_decisions d ON d.taskId=t.id LEFT JOIN users a ON a.id=d.actor
+ LEFT JOIN current_review_tasks ct ON ct.id=t.id`;
 export function getReviewReadiness(db: D1Database, id: string) {
   return db
     .prepare(
@@ -29,14 +31,22 @@ export async function getReviewState(db: D1Database, id: string): Promise<Review
   const [state, rows] = await Promise.all([
     getReviewReadiness(db, id),
     db
-      .prepare(taskSelect + ' WHERE rr.requestId=? ORDER BY rr.rowid DESC,t.scope LIMIT 100')
+      .prepare(
+        taskSelect + ' WHERE rr.requestId=? ORDER BY ct.id IS NULL,rr.rowid DESC,t.scope LIMIT 100',
+      )
       .bind(id)
-      .all<ReviewTask>(),
+      .all<ReviewTask & { currentTaskId: string | null }>(),
   ]);
+  const tasks: ReviewTask[] = [],
+    history: ReviewTask[] = [];
+  for (const { currentTaskId, ...task } of rows.results) {
+    if (currentTaskId) tasks.push(task);
+    else history.push({ ...task, current: undefined });
+  }
   return {
-    ...(state ?? { ready: 1, roundId: null, current: 0, returned: 0 }),
-    tasks: rows.results.filter((t) => t.roundId === state?.roundId),
-    history: rows.results.filter((t) => t.roundId !== state?.roundId),
+    ...(state ?? { ready: 1, roundId: null, current: 1, returned: 0 }),
+    tasks,
+    history,
   };
 }
 reviews.get('/reviewers', async (c) => {
@@ -64,7 +74,7 @@ reviews.get('/reviews/counts', async (c) => {
     c.env.DB.prepare(
       `SELECT COUNT(DISTINCT r.id) total FROM current_review_tasks t
       JOIN requests r ON r.id=t.requestId JOIN workflow_review_readiness w ON w.requestId=r.id
-      WHERE t.assigneeId=? AND t.decision IS NULL AND w.returned=0 AND w.current=1
+      WHERE t.assigneeId=? AND t.decision IS NULL AND w.returned=0 AND t.current=1
       AND r.status IN ('draft','approval','payment','ready')`,
     )
       .bind(user.id)
@@ -80,20 +90,14 @@ reviews.get('/reviews', async (c) => {
     page = pageNumber(c.req.query('page'));
   const mine = c.req.query('scope') !== 'all';
   const status = c.req.query('status') ?? 'pending';
-  const filters = [
-    'rr.rowid=(SELECT MAX(rowid) FROM review_rounds WHERE requestId=rr.requestId)',
-    "r.status IN ('draft','approval','payment','ready')",
-  ];
+  const filters = ['ct.id IS NOT NULL', "r.status IN ('draft','approval','payment','ready')"];
   const bindings: string[] = [];
   if (mine) {
     filters.push('(t.assigneeId=? OR r.createdBy=?)');
     bindings.push(user.id, user.id);
   }
-  if (status === 'pending') filters.push('d.decision IS NULL AND w.returned=0 AND w.current=1');
-  else if (status === 'returned')
-    filters.push(
-      '(w.returned=1 OR w.current=0 OR (w.ready=0 AND NOT EXISTS(SELECT 1 FROM current_review_tasks pending WHERE pending.requestId=r.id AND pending.decision IS NULL)))',
-    );
+  if (status === 'pending') filters.push('d.decision IS NULL AND w.returned=0 AND ct.current=1');
+  else if (status === 'returned') filters.push("(d.decision='returned' OR ct.current IS NOT 1)");
   else if (status !== 'all') deny('סינון אישורים לא תקין', 422);
   const from =
     taskSelect +
@@ -105,7 +109,7 @@ reviews.get('/reviews', async (c) => {
   const rows = await c.env.DB.prepare(
     from.replace(
       'SELECT t.id,',
-      'SELECT t.id,co.name companyName,r.status requestStatus,w.current,w.returned,r.createdBy,',
+      'SELECT t.id,co.name companyName,r.status requestStatus,w.returned,r.createdBy,',
     ) + ' ORDER BY rr.rowid DESC,t.scope LIMIT 20 OFFSET ?',
   )
     .bind(...bindings, (page - 1) * 20)
@@ -145,6 +149,13 @@ reviews.post('/guarantees/:id/reviews', async (c) => {
     );
   if (g.createdBy !== user.id && !['manager', 'admin'].includes(user.role))
     deny('רק יוצר הבקשה או מנהל רשאי להגדיר את שלבי הבדיקה', 403);
+  const current = await getReviewState(c.env.DB, id);
+  if (
+    x.tasks.some(({ scope }) =>
+      current.tasks.some((t) => t.scope === scope && t.current && t.decision === 'approved'),
+    )
+  )
+    deny('בדיקה שכבר אושרה ונמצאת בתוקף נשמרת. יש לשלוח רק את הבדיקות שנדרשות.', 422);
   for (const task of x.tasks) {
     const reviewer = await c.env.DB.prepare(
       'SELECT * FROM users WHERE id=? AND active=1 AND deletedAt IS NULL',
@@ -160,27 +171,37 @@ reviews.post('/guarantees/:id/reviews', async (c) => {
   }
   const roundId = crypto.randomUUID();
   await c.env.DB.batch(
-    versionedStatements(c.env.DB, 'requests', id, x.version, [
-      c.env.DB.prepare(
-        'INSERT INTO review_rounds(id,requestId,termsJson,actor,reason) SELECT ?,requestId,termsJson,?,? FROM workflow_review_terms WHERE requestId=?',
-      ).bind(roundId, user.id, x.reason, id),
-      ...x.tasks.map((t) =>
-        c.env.DB.prepare(
-          'INSERT INTO review_tasks(id,roundId,scope,assigneeId) VALUES(?,?,?,?)',
-        ).bind(crypto.randomUUID(), roundId, t.scope, t.assigneeId),
+    versionedStatements(
+      c.env.DB,
+      'requests',
+      id,
+      x.version,
+      guardedStatements(
+        c.env.DB,
+        `SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM current_review_tasks
+       WHERE requestId=? AND current=1 AND decision='approved' AND scope IN (SELECT value FROM json_each(?)))`,
+        [id, JSON.stringify(x.tasks.map((t) => t.scope))],
+        [
+          c.env.DB.prepare(
+            'INSERT INTO review_rounds(id,requestId,termsJson,actor,reason) SELECT ?,requestId,termsJson,?,? FROM workflow_review_terms WHERE requestId=?',
+          ).bind(roundId, user.id, x.reason, id),
+          ...x.tasks.map((t) =>
+            c.env.DB.prepare(
+              'INSERT INTO review_tasks(id,roundId,scope,assigneeId) VALUES(?,?,?,?)',
+            ).bind(crypto.randomUUID(), roundId, t.scope, t.assigneeId),
+          ),
+          c.env.DB.prepare('UPDATE requests SET version=version+1 WHERE id=?').bind(id),
+          eventStatement(c.env.DB, {
+            entityType: 'guarantee',
+            entityId: id,
+            actor: user.id,
+            action: 'שליחה לבדיקות חיתומיות ומשפטיות',
+            after: { roundId, tasks: x.tasks },
+            reason: x.reason,
+          }),
+        ],
       ),
-      c.env.DB.prepare(
-        'UPDATE requests SET status=?,approvedBy=?,version=version+1 WHERE id=?',
-      ).bind(reopening ? 'draft' : g.status, reopening ? null : g.approvedBy, id),
-      eventStatement(c.env.DB, {
-        entityType: 'guarantee',
-        entityId: id,
-        actor: user.id,
-        action: 'שליחה לבדיקות חיתומיות ומשפטיות',
-        after: { roundId, tasks: x.tasks },
-        reason: x.reason,
-      }),
-    ]),
+    ),
   );
   return c.json({ id: roundId }, 201);
 });
@@ -203,18 +224,17 @@ reviews.post('/guarantees/:id/reviews/:taskId', async (c) => {
   if (
     task.decision ||
     state.returned ||
-    !state.current ||
-    !['draft', 'approval'].includes(g.status)
+    !task.current ||
+    !['draft', 'approval', 'payment', 'ready'].includes(g.status)
   )
     deny('שלב הבדיקה השתנה או הבקשה הוחזרה. יש לרענן ולהגיש סבב בדיקה חדש לאחר התיקון.', 409);
-  const draft =
-    task.scope === 'legal' && x.decision === 'approved'
-      ? await c.env.DB.prepare(
-          "SELECT id,actor FROM documents WHERE entityType='guarantee' AND entityId=? AND kind IN ('טיוטת ערבות','נוסח ערבות') ORDER BY rowid DESC LIMIT 1",
-        )
-          .bind(id)
-          .first<{ id: string; actor: string }>()
-      : null;
+  const approvingLegal = task.scope === 'legal' && x.decision === 'approved';
+  const issuance = approvingLegal ? await getIssuanceReadiness(c.env.DB, id) : null;
+  const draft = issuance?.draftId
+    ? await c.env.DB.prepare('SELECT id,actor FROM documents WHERE id=?')
+        .bind(issuance.draftId)
+        .first<{ id: string; actor: string }>()
+    : null;
   if (task.scope === 'legal' && x.decision === 'approved' && !draft)
     deny('לפני אישור משפטי יש לצרף את נוסח הערבות הנבדק בלשונית מסמכים', 422);
   if (draft && !canReviewRecord(user, draft.actor))
@@ -233,7 +253,7 @@ reviews.post('/guarantees/:id/reviews/:taskId', async (c) => {
       reason: x.reason,
     }),
   ];
-  if (draft)
+  if (draft && !issuance?.wordingApproved)
     statements.push(
       wordingReviewStatement(c.env.DB, id, {
         id: crypto.randomUUID(),
@@ -250,7 +270,7 @@ reviews.post('/guarantees/:id/reviews/:taskId', async (c) => {
         "UPDATE requests SET status='draft',approvedBy=NULL,version=version+1 WHERE id=?",
       ).bind(id),
     );
-  // The SQL trigger checks the latest round, exact snapshot, role and assignee atomically.
+  // The trigger checks the current task for this scope and the exact reviewed document.
   await c.env.DB.batch(
     guardedStatements(
       c.env.DB,

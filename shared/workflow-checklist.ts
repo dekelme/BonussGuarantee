@@ -9,5 +9,6 @@ export interface WorkflowCheck {
 }
 export interface WorkflowChecklist {
   items: WorkflowCheck[];
+  readyForNumber: boolean;
   readyToIssue: boolean;
 }
