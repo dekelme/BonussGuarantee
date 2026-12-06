@@ -60,7 +60,11 @@ export function DocumentWorkflowPanel({
     if (!Object.hasOwn(templateKinds, kind)) return;
     if (kind === 'draft' && !workflow.sourceIds.draft && !legalLocked) {
       setReceivingWording(true);
-    } else if (kind === 'request' || workflow.sourceIds[kind]) {
+    } else if (
+      kind === 'request'
+        ? !workflow.signed.some((signature) => signature.kind === 'request')
+        : workflow.sourceIds[kind]
+    ) {
       setLinkApplication(false);
       setSignatureKind(kind);
     }
@@ -270,6 +274,7 @@ export function DocumentWorkflowPanel({
                   <td>
                     {label}
                     {optional && <small>לא נדרש בהסכמות הנוכחיות</small>}
+                    {kind === 'fees' && !signed && <small>אפשר לתעד לאחר ההנפקה</small>}
                   </td>
                   <td>
                     {signed
@@ -298,7 +303,7 @@ export function DocumentWorkflowPanel({
                               הפקת Word
                             </button>
                           )}
-                          {(latest || kind === 'request') && !optional && (
+                          {!optional && (kind === 'request' ? !signed : latest) && (
                             <button
                               className="button secondary"
                               disabled={busy || dirty}

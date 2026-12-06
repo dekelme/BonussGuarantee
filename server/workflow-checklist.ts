@@ -54,7 +54,9 @@ export async function getWorkflowChecklist(
         signatures.results.some((s) => s.kind === kind),
         operator,
         'documents',
-        'נדרשת חתימה תקפה לתנאים ולגרסת המסמך הנוכחיים',
+        kind === 'fees'
+          ? 'אפשר לתעד את הנספח החתום גם לאחר ההנפקה'
+          : 'נדרשת חתימה תקפה לתנאי הבקשה',
         kind === 'fees',
       );
   }

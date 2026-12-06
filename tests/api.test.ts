@@ -104,7 +104,12 @@ async function login(role: string) {
   expect(response.status).toBe(200);
   return response.headers.get('set-cookie')!.split(';')[0];
 }
-async function prepareIssuanceApproval(id: string, operator: string, approver: string) {
+async function prepareIssuanceApproval(
+  id: string,
+  operator: string,
+  approver: string,
+  { signFees = true } = {},
+) {
   const version = Number(db.prepare('SELECT version FROM requests WHERE id=?').get(id)?.version);
   const doc = async (kind: string) => {
     const r = await request(
@@ -135,6 +140,14 @@ async function prepareIssuanceApproval(id: string, operator: string, approver: s
     ['draft', 'נוסח ערבות', 'אישור נוסח חתום'],
     ['fees', 'נספח עמלות', 'נספח עמלות חתום'],
   ] as const) {
+    if (kind === 'fees' && !signFees) continue;
+    if (
+      kind === 'request' &&
+      db
+        .prepare("SELECT 1 FROM current_customer_signatures WHERE requestId=? AND kind='request'")
+        .get(id)
+    )
+      continue;
     const sourceId = kind === 'draft' ? draftId : await doc(sourceKind);
     const documentId = await doc(signedKind);
     expect(
@@ -332,6 +345,11 @@ describe('Authenticated application integration', () => {
     const created = await request('/guarantees', input, operator);
     const { id } = (await created.json()) as { id: string };
     const path = '/guarantees/' + id;
+    const initialSignature = db
+      .prepare(
+        "SELECT sourceId,documentId FROM customer_signatures WHERE requestId=? AND kind='request'",
+      )
+      .get(id);
     const sent = await request(
       path + '/reviews',
       {
@@ -394,6 +412,50 @@ describe('Authenticated application integration', () => {
     expect(
       db.prepare("SELECT kind FROM customer_signatures WHERE requestId=? AND kind='fees'").get(id),
     ).toEqual({ kind: 'fees' });
+    const extraCopy = await request(
+      '/documents',
+      {
+        entityId: id,
+        entityType: 'guarantee',
+        name: 'Unsigned copy',
+        kind: 'טופס בקשה',
+        url: 'https://example.test/unsigned-application.pdf',
+        version: 2,
+      },
+      operator,
+    );
+    expect(extraCopy.status).toBe(201);
+    const feeEdit = await request(
+      path + '/manual-fee',
+      {
+        version: currentVersion,
+        amountMinor: 2000,
+        reason: 'Approved correction to the fee',
+      },
+      await login('manager'),
+    );
+    expect(feeEdit.status, await feeEdit.clone().text()).toBe(200);
+    const workflow = (await (
+      await request(path + '/document-workflow', undefined, operator)
+    ).json()) as import('../shared/document-workflow').DocumentWorkflow;
+    expect(workflow.sourceIds.request).toBe(initialSignature?.sourceId);
+    expect(workflow.signed).toContainEqual(
+      expect.objectContaining({ kind: 'request', ...initialSignature }),
+    );
+    expect(
+      db.prepare('SELECT current,ready FROM workflow_review_readiness WHERE requestId=?').get(id),
+    ).toEqual({ current: 1, ready: 1 });
+    db.prepare("UPDATE requests SET type='tender' WHERE id=?").run(id);
+    expect(
+      db
+        .prepare("SELECT 1 FROM current_customer_signatures WHERE requestId=? AND kind='request'")
+        .get(id),
+    ).toBeUndefined();
+    expect(
+      db
+        .prepare("SELECT COUNT(*) n FROM customer_signatures WHERE requestId=? AND kind='request'")
+        .get(id)?.n,
+    ).toBe(1);
   });
   it('restricts payment-transfer settings to the configured identity', async () => {
     const admin = await login('admin');
@@ -454,54 +516,117 @@ describe('Authenticated application integration', () => {
     expect(approved.status, await approved.clone().text()).toBe(200);
     expect(balance()).toBe(950000 + input.principalMinor);
   });
-  it('issues with deferred payment, preserves the reserved number, and records payment and signed fees after issuance', async () => {
-    const operator = await login('operator'),
-      approver = await login('approver');
-    const created = await request('/guarantees', input, operator);
-    const { id } = (await created.json()) as { id: string };
-    const path = `/guarantees/${id}`;
-    expect(
-      (
-        await request(
-          path + '/actions',
-          { action: 'approve', version: 1, reason: 'Approved' },
-          approver,
-        )
-      ).status,
-    ).toBe(200);
-    const { doc } = await prepareIssuanceApproval(id, operator, approver);
-    await doc('נספח עמלות');
-    const reserved = await request(path + '/reserve-number', { version: 2 }, operator);
-    expect(reserved.status, await reserved.clone().text()).toBe(200);
-    const { number } = (await reserved.json()) as { number: string };
-    const issue = { action: 'issue', version: 2, reason: 'Issued before payment' };
-    expect((await request(path + '/actions', issue, operator)).status).toBe(422);
-    const issued = await request(path + '/actions', { ...issue, deferPayment: true }, operator);
-    expect(issued.status, await issued.clone().text()).toBe(200);
-    expect(db.prepare('SELECT number FROM guarantees WHERE requestId=?').get(id)?.number).toBe(
-      number,
-    );
-    expect(
-      db.prepare('SELECT paymentDeferred FROM requests WHERE id=?').get(id)?.paymentDeferred,
-    ).toBe(1);
-    const receipt = await request(
-      path + '/received-signed-document',
-      { version: 3, kind: 'fees', receipt: input.application },
-      operator,
-    );
-    expect(receipt.status, await receipt.clone().text()).toBe(201);
-    const pay = {
-      action: 'payment',
-      version: 3,
-      reason: 'Received after issuance',
-      reference: 'PAY-1',
-    };
-    expect((await request(path + '/actions', pay, operator)).status).toBe(200);
-    expect(db.prepare('SELECT paymentDeferred,status FROM requests WHERE id=?').get(id)).toEqual({
-      paymentDeferred: 0,
-      status: 'active',
-    });
-  }, 20000);
+  it.each([false, true])(
+    'issues before payment and signed fees, with fronter=%s, and clears the alert only when payment is recorded',
+    async (hasFronter) => {
+      const operator = await login('operator'),
+        approver = await login('approver');
+      if (hasFronter) db.exec("INSERT INTO fronters(id,name) VALUES('front','Partner bank')");
+      const created = await request(
+        '/guarantees',
+        { ...input, fronterId: hasFronter ? 'front' : null },
+        operator,
+      );
+      expect(created.status, await created.clone().text()).toBe(201);
+      const { id } = (await created.json()) as { id: string };
+      const path = `/guarantees/${id}`;
+      expect(
+        (
+          await request(
+            path + '/actions',
+            { action: 'approve', version: 1, reason: 'Approved' },
+            approver,
+          )
+        ).status,
+      ).toBe(200);
+      const { doc, reviewId } = await prepareIssuanceApproval(id, operator, approver, {
+        signFees: false,
+      });
+      expect(
+        db.prepare('SELECT kind FROM customer_signatures WHERE requestId=? ORDER BY kind').all(id),
+      ).toEqual([{ kind: 'draft' }, { kind: 'request' }]);
+      const reserved = await request(path + '/reserve-number', { version: 2 }, operator);
+      expect(reserved.status, await reserved.clone().text()).toBe(200);
+      const { number } = (await reserved.json()) as { number: string };
+      const issue = { action: 'issue', version: 2, reason: 'Issued before payment' };
+      expect((await request(path + '/actions', issue, operator)).status).toBe(422);
+      if (hasFronter) {
+        expect(
+          (await request(path + '/actions', { ...issue, deferPayment: true }, operator)).status,
+        ).toBe(422);
+        const documentId = await doc('ערבות סופית');
+        const evidence = await request(
+          path + '/issuance-evidence',
+          {
+            version: 2,
+            reviewId,
+            documentId,
+            reference: 'FINAL-CARD',
+            reason: 'Verified signed guarantee',
+            verified: true,
+          },
+          operator,
+        );
+        expect(evidence.status, await evidence.clone().text()).toBe(201);
+      }
+      const issued = await request(path + '/actions', { ...issue, deferPayment: true }, operator);
+      expect(issued.status, await issued.clone().text()).toBe(200);
+      expect(db.prepare('SELECT number FROM guarantees WHERE requestId=?').get(id)?.number).toBe(
+        number,
+      );
+      expect(
+        db.prepare('SELECT paymentDeferred FROM requests WHERE id=?').get(id)?.paymentDeferred,
+      ).toBe(1);
+      const pendingPayment = async () => {
+        const portfolio = (await (
+          await request('/portfolio', undefined, operator)
+        ).json()) as import('../shared/domain').Portfolio;
+        return portfolio.alerts.some((alert) => alert.id === `pending-payment:${id}`);
+      };
+      expect(await pendingPayment()).toBe(true);
+      const active = (await (
+        await request('/guarantees?status=active', undefined, operator)
+      ).json()) as { items: import('../shared/domain').Guarantee[] };
+      expect(active.items).toEqual([expect.objectContaining({ id, number, paymentDeferred: 1 })]);
+      const receipt = await request(
+        path + '/received-signed-document',
+        { version: 3, kind: 'fees', receipt: input.application },
+        operator,
+      );
+      expect(receipt.status, await receipt.clone().text()).toBe(201);
+      expect(await pendingPayment()).toBe(true);
+      if (hasFronter) {
+        const yesterday = new Date(Date.parse(today()) - 86_400_000).toISOString().slice(0, 10);
+        db.prepare("UPDATE requests SET startsOn='2020-01-01',endsOn=? WHERE id=?").run(
+          yesterday,
+          id,
+        );
+        expect(
+          (
+            await request(
+              path + '/actions',
+              { action: 'expire', version: 3, reason: 'Reached the end date' },
+              await login('manager'),
+            )
+          ).status,
+        ).toBe(200);
+        expect(await pendingPayment()).toBe(true);
+      }
+      const pay = {
+        action: 'payment',
+        version: hasFronter ? 4 : 3,
+        reason: 'Received after issuance',
+        reference: 'PAY-1',
+      };
+      expect((await request(path + '/actions', pay, operator)).status).toBe(200);
+      expect(db.prepare('SELECT paymentDeferred,status FROM requests WHERE id=?').get(id)).toEqual({
+        paymentDeferred: 0,
+        status: hasFronter ? 'expired' : 'active',
+      });
+      expect(await pendingPayment()).toBe(false);
+    },
+    20000,
+  );
   it('stores weighted indexation at submission and restricts a fee override to a manager', async () => {
     const operator = await login('operator');
     const manager = await login('manager');

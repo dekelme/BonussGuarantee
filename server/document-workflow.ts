@@ -11,6 +11,7 @@ import {
   legalDocumentData,
   DOCX_MIME,
   MAX_DOCUMENT_BYTES,
+  type DocumentWorkflow,
 } from '../shared/document-workflow';
 import { today, dayCount } from '../shared/domain';
 import { eventStatement, getGuarantee, guardedStatements, versionedStatements } from './db';
@@ -44,13 +45,16 @@ documentWorkflow.get('/guarantees/:id/document-workflow', async (c) => {
     sources.results.map(({ sourceId, kind }) => [kind, sourceId]),
   );
   const signed = await c.env.DB.prepare(
-    `SELECT s.kind,src.sourceId,s.documentId,s.signerName,s.signedOn,s.createdAt
+    `SELECT s.kind,CASE WHEN s.kind='request' THEN s.sourceId ELSE src.sourceId END sourceId,
+            s.documentId,s.signerName,s.signedOn,s.createdAt
      FROM current_customer_signatures s JOIN customer_document_sources src
      ON src.requestId=s.requestId AND src.kind=s.kind
      WHERE s.requestId=? ORDER BY s.createdAt DESC,s.id DESC`,
   )
     .bind(id)
-    .all();
+    .all<DocumentWorkflow['signed'][number]>();
+  const signedApplication = signed.results.find((record) => record.kind === 'request');
+  if (signedApplication) sourceIds.request = signedApplication.sourceId;
   return c.json({
     ...profile,
     sourceIds,

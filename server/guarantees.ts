@@ -9,6 +9,7 @@ import {
   can,
   canReviewRecord,
   changeSchema,
+  isIssuedGuaranteeStatus,
   nextStatus,
   price,
   requestSchema,
@@ -627,8 +628,8 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
   if (g.version !== input.version) deny('הרשומה השתנתה. יש לרענן ולנסות שוב.', 409);
   if (input.action === 'amend')
     deny('שינוי סכום / תקופה מתבצע בבקשת שינוי נפרדת בלשונית שינויים והחזרה', 422);
-  if (input.action === 'payment' && g.status === 'active' && !g.paymentDeferred)
-    deny('כבר תועד תשלום לערבות זו', 422);
+  const recordingDeferredPayment = input.action === 'payment' && isIssuedGuaranteeStatus(g.status);
+  if (recordingDeferredPayment && !g.paymentDeferred) deny('כבר תועד תשלום לערבות זו', 422);
   if (input.action === 'issue' && g.status === 'payment' && !input.deferPayment)
     deny('יש לאשר במפורש הנפקה לפני תיעוד תשלום', 422);
   let status;
@@ -644,7 +645,7 @@ guarantees.post('/guarantees/:id/actions', async (c) => {
     deny('אישור הבקשה נדרש ממשתמש אחר מיוצר הבקשה', 403);
   if (
     ['approve', 'payment', 'issue'].includes(input.action) &&
-    g.status !== 'active' &&
+    !recordingDeferredPayment &&
     !(await getReviewReadiness(c.env.DB, id))?.ready
   )
     deny('יש להשלים את כל הבדיקות שנבחרו, לתנאים ולנוסח הנוכחיים, לפני מעבר לתשלום', 422);

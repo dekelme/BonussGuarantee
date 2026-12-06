@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { IssuanceReadiness } from '../shared/issuance';
+import { canRecordIssuanceEvidence, type IssuanceReadiness } from '../shared/issuance';
 import { canReviewRecord, type Alert } from '../shared/domain';
 import { eventStatement, getGuarantee, guardedStatements, versionedStatements } from './db';
 import { deny, requirePermission, type AppContext } from './http';
@@ -13,7 +13,7 @@ export async function issuanceAlerts(db: D1Database, asOf: string): Promise<Aler
     (SELECT id FROM documents WHERE entityType='guarantee' AND entityId=r.id AND kind='ערבות סופית' ORDER BY rowid DESC LIMIT 1) finalId
     FROM requests r JOIN issuance_readiness i ON i.requestId=r.id JOIN companies c ON c.id=r.companyId
     WHERE r.status IN ('approval','payment','ready')
-      AND (i.wordingApproved=0 OR (r.status='ready' AND r.fronterId IS NOT NULL AND i.evidenceId IS NULL))`,
+      AND (i.wordingApproved=0 OR (r.status IN ('payment','ready') AND r.fronterId IS NOT NULL AND i.evidenceId IS NULL))`,
     )
     .all<
       IssuanceReadiness & {
@@ -133,7 +133,8 @@ issuance.post('/guarantees/:id/issuance-evidence', async (c) => {
   const id = c.req.param('id'),
     g = await getGuarantee(c.env.DB, id);
   if (!g) deny('הערבות לא נמצאה', 404);
-  if (g.status !== 'ready') deny('קישור מסמך חתום להנפקה נדרש לאחר קליטת תשלום', 422);
+  if (!canRecordIssuanceEvidence(g.status))
+    deny('אפשר לאמת את המסמך הסופי לאחר אישור הבקשה ולפני רישום ההנפקה', 422);
   const state = await getIssuanceReadiness(c.env.DB, id);
   if (!state?.wordingApproved || state.reviewId !== x.reviewId)
     deny('נדרש אישור לגרסת הנוסח ולתנאי הערבות הנוכחיים', 422);

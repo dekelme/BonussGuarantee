@@ -5,6 +5,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.QA_URL || 'http://127.0.0.1:8791';
 const fronterId = process.env.QA_FRONTER_ID || '';
+const deferPayment = process.env.QA_DEFER_PAYMENT === '1';
 if (!['localhost', '127.0.0.1'].includes(new URL(base).hostname))
   throw new Error('This write test is restricted to an isolated local database');
 const browser = await chromium.launch({
@@ -88,11 +89,10 @@ async function savedDraft() {
   );
 }
 async function clickPost(name, suffix) {
-  const response = page.waitForResponse(
-    (r) => r.url().endsWith(suffix) && r.request().method() === 'POST',
-  );
-  await button(name).click();
-  const r = await response;
+  const [r] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith(suffix) && r.request().method() === 'POST'),
+    button(name).click(),
+  ]);
   assert(r.ok(), await r.text());
   await page.waitForLoadState('networkidle');
 }
@@ -103,20 +103,23 @@ try {
   const applicationRow = page.getByRole('row').filter({
     has: page.getByRole('cell', { name: 'טופס בקשה', exact: true }),
   });
-  await applicationRow.getByRole('button', { name: /^(שינוי )?תיעוד חתימה$/ }).click();
-  const directLink = button('קישור או העלאה של טופס חתום');
-  if (await directLink.isVisible()) await directLink.click();
-  const folder = String.raw`\\qa-server\signed applications`;
-  await label('קישור או נתיב למסמך החתום').fill(folder);
-  await label('שם החותם מטעם הלקוח *').fill('לקוח בדיקה');
-  await label('תאריך חתימת הלקוח *').fill(today);
-  const signatureCheck = page.getByRole('checkbox', { name: /בדקתי שהעותק נחתם/ });
-  const checkboxBounds = await signatureCheck.boundingBox();
-  assert(checkboxBounds && checkboxBounds.width <= 20 && checkboxBounds.height <= 20);
-  await signatureCheck.check();
-  await clickPost('שמירת בדיקת חתימה', '/received-application');
+  const oldWorkflow = (await api('/guarantees/demo-011/document-workflow')).data;
+  if (!oldWorkflow.signed.some(({ kind }) => kind === 'request')) {
+    await applicationRow.getByRole('button', { name: 'תיעוד חתימה', exact: true }).click();
+    const directLink = button('קישור או העלאה של טופס חתום');
+    if (await directLink.isVisible()) await directLink.click();
+    const folder = String.raw`\\qa-server\signed applications`;
+    await label('קישור או נתיב למסמך החתום').fill(folder);
+    await label('שם החותם מטעם הלקוח *').fill('לקוח בדיקה');
+    await label('תאריך חתימת הלקוח *').fill(today);
+    const signatureCheck = page.getByRole('checkbox', { name: /בדקתי שהעותק נחתם/ });
+    const checkboxBounds = await signatureCheck.boundingBox();
+    assert(checkboxBounds && checkboxBounds.width <= 20 && checkboxBounds.height <= 20);
+    await signatureCheck.check();
+    await clickPost('שמירת בדיקת חתימה', '/received-application');
+    check('Existing request accepts a folder link directly from its signature form');
+  }
   await applicationRow.getByText(/נבדקה חתימת לקוח בדיקה/).waitFor();
-  check('Existing request accepts a folder link directly from its signature form');
   await button('סגירה').click();
   await nav('ערבויות');
   assert.equal(await button('ייצוא Excel').count(), 0);
@@ -284,23 +287,27 @@ try {
   );
   check('Reviewer can open the actual facility terms from the request');
   await openRequest('documents');
-  const feeRow = page
-    .getByRole('row')
-    .filter({ has: page.getByRole('cell', { name: 'נספח עמלות', exact: true }) });
-  const generated = page.waitForResponse(
-    (r) => r.url().endsWith('/generate-document') && r.request().method() === 'POST',
-  );
-  await feeRow.getByRole('button', { name: 'הפקת Word', exact: true }).click();
-  const generatedResponse = await generated;
-  assert(generatedResponse.ok(), await generatedResponse.text());
-  await page.waitForLoadState('networkidle');
-  const wf = await api('/guarantees/' + id + '/document-workflow');
-  const fileResponse = await context.request.get(
-    base + '/api/documents/' + wf.data.sourceIds.fees + '/file',
-  );
-  assert.equal(fileResponse.status(), 200);
-  assert.equal((await fileResponse.body()).subarray(0, 2).toString(), 'PK');
-  check('Fee annex generates a downloadable Word document from saved pricing');
+  if (!deferPayment) {
+    const feeRow = page
+      .getByRole('row')
+      .filter({ has: page.getByRole('cell', { name: /^נספח עמלות(?:$| אפשר לתעד)/ }) })
+      .filter({ has: button('הפקת Word') });
+    const [generatedResponse] = await Promise.all([
+      page.waitForResponse(
+        (r) => r.url().endsWith('/generate-document') && r.request().method() === 'POST',
+      ),
+      feeRow.getByRole('button', { name: 'הפקת Word', exact: true }).click(),
+    ]);
+    assert(generatedResponse.ok(), await generatedResponse.text());
+    await page.waitForLoadState('networkidle');
+    const wf = await api('/guarantees/' + id + '/document-workflow');
+    const fileResponse = await context.request.get(
+      base + '/api/documents/' + wf.data.sourceIds.fees + '/file',
+    );
+    assert.equal(fileResponse.status(), 200);
+    assert.equal((await fileResponse.body()).subarray(0, 2).toString(), 'PK');
+    check('Fee annex generates a downloadable Word document from saved pricing');
+  }
   async function linkDocument(kind) {
     await button('הוספת מסמך / עותק חתום').click();
     await choose(label('סוג מסמך'), kind);
@@ -308,27 +315,40 @@ try {
     await label('קישור או נתיב רשת למסמך').fill(String.raw`\\qa-server\signed.pdf`);
     await clickPost('שמירת מסמך', '/api/documents');
   }
-  await button('הוספת מסמך / עותק חתום').click();
-  await choose(label('סוג מסמך'), 'נספח עמלות חתום');
-  await label('קישור או נתיב למסמך החתום').fill(String.raw`\\qa-server\fees.pdf`);
-  await label('שם החותם מטעם הלקוח *').fill('לקוח בדיקה');
-  await label('תאריך חתימת הלקוח *').fill(today);
-  await page.getByRole('checkbox', { name: /בדקתי שהעותק נחתם בידי/ }).check();
-  await clickPost('שמירת מסמך', '/received-signed-document');
+  async function receiveFees() {
+    await button('הוספת מסמך / עותק חתום').click();
+    await choose(label('סוג מסמך'), 'נספח עמלות חתום');
+    await label('קישור או נתיב למסמך החתום').fill(String.raw`\\qa-server\fees.pdf`);
+    await label('שם החותם מטעם הלקוח *').fill('לקוח בדיקה');
+    await label('תאריך חתימת הלקוח *').fill(today);
+    await page.getByRole('checkbox', { name: /בדקתי שהעותק נחתם בידי/ }).check();
+    await clickPost('שמירת מסמך', '/received-signed-document');
+  }
+  await linkDocument('טופס בקשה');
+  const newApplicationRow = page
+    .getByRole('row')
+    .filter({ has: page.getByRole('cell', { name: 'טופס בקשה', exact: true }) });
+  await newApplicationRow.getByText(/נבדקה חתימת/).waitFor();
+  assert.equal(await newApplicationRow.getByRole('button', { name: /תיעוד חתימה/ }).count(), 0);
+  check(
+    'The original application stays verified after adding another copy and requires no repeat approval',
+  );
+  if (!deferPayment) await receiveFees();
   await button('נוסח והנפקה').click();
   await label('אסמכתה').fill('QA-REVIEW');
   await label('הערת בדיקה').fill('בדיקת נוסח עצמאית');
   await clickPost('שמירת החלטה', '/wording-review');
-  async function transition(label) {
+  async function transition(label, issueWithoutPayment = false) {
     await button(label).click();
+    if (issueWithoutPayment) await page.locator('input[name=deferPayment]').check();
     await page.getByLabel('נימוק / תיעוד הפעולה *', { exact: true }).fill('בדיקת ממשק מקומית');
     await clickPost('אישור הפעולה', '/actions');
   }
   await transition('אישור הבקשה');
-  await transition('קליטת תשלום');
+  if (!deferPayment) await transition('קליטת תשלום');
   await page.getByText('מספר לקלף לפני הנפקה', { exact: false }).waitFor();
   const beforeIssue = (await api('/guarantees/' + id)).data.guarantee;
-  assert.equal(beforeIssue.status, 'ready');
+  assert.equal(beforeIssue.status, deferPayment ? 'payment' : 'ready');
   assert.equal(beforeIssue.number, null);
   assert.match(beforeIssue.reservedNumber, /\S+-\d+$/);
   await openRequest('issuance');
@@ -337,7 +357,8 @@ try {
     'The physical guarantee number is allocated automatically and survives a reload before issuance',
   );
   if (fronterId) {
-    assert(await button('רישום הנפקה').isDisabled());
+    if (deferPayment) assert.equal(await button('הנפקה לפני תיעוד תשלום').count(), 0);
+    else assert(await button('רישום הנפקה').isDisabled());
     check('Issue with a fronter is blocked until the external signed document is verified');
     await page.getByRole('button', { name: /^מסמכים \(/ }).click();
     await linkDocument('ערבות סופית');
@@ -357,13 +378,36 @@ try {
       .filter({ hasText: /^שלבים שהושלמו ופעולות רשות/ })
       .click();
     await page.getByText('אופציונלי בערבות ללא פרונטר', { exact: true }).waitFor();
-    assert(await button('רישום הנפקה').isEnabled());
+    assert(await button(deferPayment ? 'הנפקה לפני תיעוד תשלום' : 'רישום הנפקה').isEnabled());
   }
-  await transition('רישום הנפקה');
+  await transition(deferPayment ? 'הנפקה לפני תיעוד תשלום' : 'רישום הנפקה', deferPayment);
   const afterIssue = (await api('/guarantees/' + id)).data.guarantee;
   assert.equal(afterIssue.status, 'active');
   assert.equal(afterIssue.number, beforeIssue.reservedNumber);
   check(fronterId ? 'Issued with verified fronter evidence' : 'Issued without fronter evidence');
+  if (deferPayment) {
+    assert.equal(afterIssue.paymentDeferred, 1);
+    await page.getByText('הערבות הונפקה וממתינה לתיעוד תשלום.').waitFor();
+    await page.goto(
+      `${base}/?page=guarantees&g.status=active&g.search=${encodeURIComponent(afterIssue.number)}`,
+    );
+    await page.getByText('טרם תועד תשלום', { exact: true }).waitFor();
+    await openRequest('documents');
+    await receiveFees();
+    await page.getByText('הערבות הונפקה וממתינה לתיעוד תשלום.').waitFor();
+    await transition('קליטת תשלום');
+    assert.equal((await api('/guarantees/' + id)).data.guarantee.paymentDeferred, 0);
+    await page.goto(
+      `${base}/?page=guarantees&g.status=active&g.search=${encodeURIComponent(afterIssue.number)}`,
+    );
+    const activeRow = page.getByRole('row').filter({ hasText: afterIssue.number });
+    await activeRow.waitFor();
+    assert.equal(await activeRow.getByText('טרם תועד תשלום', { exact: true }).count(), 0);
+    await openRequest('workflow');
+    check(
+      'Invoice annex and payment can be recorded after issue, and the active-list alert clears only after payment',
+    );
+  }
   const savedCopyDraft = (await api('/request-form-draft')).data.draft;
   await button('בקשה חדשה על בסיס ערבות זו').click();
   if (savedCopyDraft) {

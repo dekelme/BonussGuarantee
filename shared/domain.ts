@@ -609,6 +609,9 @@ export const can = (role: Role, permission: string) =>
 // Administrators may perform every role's actions, including reviewing their own records.
 export const canReviewRecord = (user: Pick<User, 'id' | 'role'>, authorId: string | undefined) =>
   user.role === 'admin' || user.id !== authorId;
+const issuedStatuses: Status[] = ['active', 'expired', 'claimed', 'returned'];
+export const isIssuedGuaranteeStatus = (status: Status) => issuedStatuses.includes(status);
+
 export function nextStatus(status: Status, action: ChangeInput['action'], role: Role): Status {
   const transitions: Partial<
     Record<ChangeInput['action'], { from: Status[]; to: Status; permission: string }>
@@ -618,8 +621,8 @@ export function nextStatus(status: Status, action: ChangeInput['action'], role: 
     reject: { from: ['approval'], to: 'cancelled', permission: 'approve' },
     approve: { from: ['approval'], to: 'payment', permission: 'approve' },
     payment: {
-      from: ['payment', 'active'],
-      to: status === 'active' ? 'active' : 'ready',
+      from: ['payment', ...issuedStatuses],
+      to: status === 'payment' ? 'ready' : status,
       permission: 'write',
     },
     issue: { from: ['payment', 'ready'], to: 'active', permission: 'write' },
@@ -654,7 +657,7 @@ export function availableActions(
   paymentDeferred = false,
 ): ChangeInput['action'][] {
   return changeSchema.shape.action.options.filter((action) => {
-    if (status === 'active' && action === 'payment' && !paymentDeferred) return false;
+    if (isIssuedGuaranteeStatus(status) && action === 'payment' && !paymentDeferred) return false;
     try {
       nextStatus(status, action, role);
       return true;

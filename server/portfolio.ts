@@ -180,7 +180,7 @@ export async function portfolio(db: D1Database) {
     db.prepare('SELECT id FROM alert_resolutions').all<{ id: string }>(),
   ]);
   const result = summarize(rows.results.map(mapGuarantee), facilities);
-  for (const g of rows.results.filter((row) => row.status === 'active' && row.paymentDeferred))
+  for (const g of rows.results.filter((row) => row.paymentDeferred))
     result.alerts.push({
       id: `pending-payment:${g.id}`,
       entityId: g.id,

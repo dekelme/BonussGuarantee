@@ -162,11 +162,7 @@ export function GuaranteeDetail({
           a !== 'amend',
       )
     : [];
-  const next = actions.find(
-    (a) =>
-      ['submit', 'approve', 'payment', 'issue'].includes(a) &&
-      (a !== 'payment' || g?.status !== 'active' || g.paymentDeferred),
-  );
+  const next = actions.find((a) => ['submit', 'approve', 'payment', 'issue'].includes(a));
   const canRegisterIssuance =
     !!data?.workflow.readyToIssue && (!shouldReserveNumber || !!reservedNumber);
   const additional = actions.filter(
@@ -659,19 +655,21 @@ export function GuaranteeDetail({
                     תיקון פרטי הבקשה
                   </button>
                 )}
-              {next && can(role, next === 'approve' ? 'approve' : 'write') && (
-                <button
-                  className="button primary"
-                  disabled={
-                    (['approve', 'payment', 'issue'].includes(next) && !data!.reviews.ready) ||
-                    (next === 'issue' && !canRegisterIssuance)
-                  }
-                  onClick={() => openAction(next)}
-                >
-                  {actionLabels[next]}
-                  <ArrowLeft size={16} />
-                </button>
-              )}
+              {next &&
+                !(next === 'payment' && g.paymentDeferred) &&
+                can(role, next === 'approve' ? 'approve' : 'write') && (
+                  <button
+                    className="button primary"
+                    disabled={
+                      (['approve', 'payment', 'issue'].includes(next) && !data!.reviews.ready) ||
+                      (next === 'issue' && !canRegisterIssuance)
+                    }
+                    onClick={() => openAction(next)}
+                  >
+                    {actionLabels[next]}
+                    <ArrowLeft size={16} />
+                  </button>
+                )}
               {g.status === 'payment' && actions.includes('issue') && canRegisterIssuance && (
                 <button
                   type="button"

@@ -8,7 +8,11 @@ import {
   type DocumentLink,
   type Guarantee,
 } from '../../shared/domain';
-import type { IssuanceReadiness, WordingReview } from '../../shared/issuance';
+import {
+  canRecordIssuanceEvidence,
+  type IssuanceReadiness,
+  type WordingReview,
+} from '../../shared/issuance';
 import { api, useApi } from '../lib/api';
 import { datetime } from '../lib/format';
 import { ErrorBox, Field, Loading } from '../components/ui';
@@ -162,40 +166,47 @@ export function IssuancePanel({
           </button>
         </form>
       )}
-      {g.status === 'ready' && !!state.wordingApproved && can(user.role, 'write') && (
-        <form
-          className="record-form"
-          data-workflow-target="evidence"
-          tabIndex={-1}
-          onSubmit={(e) => save(e, 'issuance-evidence')}
-        >
-          <h3>{g.fronterId ? 'אימות המסמך החתום אצל הפרונטר' : 'אימות מסמך סופי (אופציונלי)'}</h3>
-          <div className="form-grid">
-            <Field label="מסמך ערבות סופית">
-              <SearchableSelect label="מסמך ערבות סופית" name="documentId" required defaultValue="">
-                <option value="" disabled>
-                  בחירת מסמך מקושר
-                </option>
-                {documents
-                  .filter((d) => d.kind === 'ערבות סופית')
-                  .map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name} · גרסה {d.version}
-                    </option>
-                  ))}
-              </SearchableSelect>
-            </Field>
-            <ReviewFields />
-          </div>
-          <label className="check-line">
-            <input type="checkbox" name="verified" required />
-            בדקתי שהמסמך חתום ותואם לנוסח המאושר ולתנאי הערבות
-          </label>
-          <button className="button primary" disabled={busy}>
-            {busy ? 'שומר…' : 'תיעוד אימות מסמך חתום'}
-          </button>
-        </form>
-      )}
+      {canRecordIssuanceEvidence(g.status) &&
+        !!state.wordingApproved &&
+        can(user.role, 'write') && (
+          <form
+            className="record-form"
+            data-workflow-target="evidence"
+            tabIndex={-1}
+            onSubmit={(e) => save(e, 'issuance-evidence')}
+          >
+            <h3>{g.fronterId ? 'אימות המסמך החתום אצל הפרונטר' : 'אימות מסמך סופי (אופציונלי)'}</h3>
+            <div className="form-grid">
+              <Field label="מסמך ערבות סופית">
+                <SearchableSelect
+                  label="מסמך ערבות סופית"
+                  name="documentId"
+                  required
+                  defaultValue=""
+                >
+                  <option value="" disabled>
+                    בחירת מסמך מקושר
+                  </option>
+                  {documents
+                    .filter((d) => d.kind === 'ערבות סופית')
+                    .map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} · גרסה {d.version}
+                      </option>
+                    ))}
+                </SearchableSelect>
+              </Field>
+              <ReviewFields />
+            </div>
+            <label className="check-line">
+              <input type="checkbox" name="verified" required />
+              בדקתי שהמסמך חתום ותואם לנוסח המאושר ולתנאי הערבות
+            </label>
+            <button className="button primary" disabled={busy}>
+              {busy ? 'שומר…' : 'תיעוד אימות מסמך חתום'}
+            </button>
+          </form>
+        )}
       {!!data?.reviews.length && (
         <div className="table-scroll">
           <table>

@@ -1,3 +1,7 @@
+export function canRecordIssuanceEvidence(status: string) {
+  return status === 'payment' || status === 'ready';
+}
+
 export interface IssuanceReadiness {
   requestId: string;
   draftId: string | null;
