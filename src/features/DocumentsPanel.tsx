@@ -197,7 +197,12 @@ export function DocumentsPanel({
       )}
       <div className="document-list">
         {documents.map((document) => (
-          <ResourceReference key={document.id} reference={document.url} className="document-entry">
+          <ResourceReference
+            key={document.id}
+            reference={document.url}
+            record={{ kind: 'document', id: document.id }}
+            className="document-entry"
+          >
             <FileText size={24} />
             <span>
               <strong>{document.name}</strong>

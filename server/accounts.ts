@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
-import { cookieToken, passwordExpired, publicUser, type Account } from './auth';
+import { cookieToken, passwordExpired, publicUser, sessionCookieName, type Account } from './auth';
 import {
   hashPassword,
   newToken,
@@ -10,16 +10,11 @@ import {
   passwordSchema as password,
 } from './password';
 import { eventStatement, versionedStatements } from './db';
-import { pageNumber } from './http';
-import type { User } from '../shared/domain';
-type Context = {
-  Bindings: Env;
-  Variables: { user: User; account: Account; accessEmail: string | undefined };
-};
-export const accounts = new Hono<Context>();
+import { pageNumber, type AppContext } from './http';
+export const accounts = new Hono<AppContext>();
 const role = z.enum(['viewer', 'operator', 'approver', 'manager', 'admin']);
-const cookie = (secure: boolean, value: string, seconds = 28800) =>
-  `bonus_session=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${seconds}${secure ? '; Secure' : ''}`;
+const cookie = (name: string, secure: boolean, value: string, seconds = 28800) =>
+  `${name}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${seconds}${secure ? '; Secure' : ''}`;
 const invalid = () =>
   new HTTPException(401, {
     message: 'פרטי הכניסה אינם תקינים או שהחשבון אינו פעיל. במקרה של נעילה יש לפנות למנהל המערכת.',
@@ -82,7 +77,10 @@ accounts.post('/auth/login', async (c) => {
     ),
   ]);
   if (!result[0].meta.changes) throw invalid();
-  c.header('Set-Cookie', cookie(new URL(c.req.url).protocol === 'https:', token));
+  c.header(
+    'Set-Cookie',
+    cookie(sessionCookieName(c.env), new URL(c.req.url).protocol === 'https:', token),
+  );
   return c.json({ user: publicUser(user), mustChangePassword: passwordExpired(user) });
 });
 accounts.get('/auth/session', (c) =>
@@ -90,9 +88,12 @@ accounts.get('/auth/session', (c) =>
 );
 accounts.post('/auth/logout', async (c) => {
   await c.env.DB.prepare('DELETE FROM sessions WHERE tokenHash=?')
-    .bind(tokenHash(cookieToken(c.req.raw)))
+    .bind(tokenHash(cookieToken(c.req.raw, c.env)))
     .run();
-  c.header('Set-Cookie', cookie(new URL(c.req.url).protocol === 'https:', '', 0));
+  c.header(
+    'Set-Cookie',
+    cookie(sessionCookieName(c.env), new URL(c.req.url).protocol === 'https:', '', 0),
+  );
   return c.json({ ok: true });
 });
 accounts.post('/auth/password', async (c) => {
@@ -120,7 +121,10 @@ accounts.post('/auth/password', async (c) => {
       c.env.DB.prepare('DELETE FROM sessions WHERE userId=?').bind(user.id),
     ]),
   );
-  c.header('Set-Cookie', cookie(new URL(c.req.url).protocol === 'https:', '', 0));
+  c.header(
+    'Set-Cookie',
+    cookie(sessionCookieName(c.env), new URL(c.req.url).protocol === 'https:', '', 0),
+  );
   return c.json({ ok: true });
 });
 accounts.use('/users*', async (c, next) => {

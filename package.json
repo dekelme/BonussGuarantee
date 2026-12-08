@@ -1,12 +1,13 @@
 {
   "name": "bonuss-guarantees",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "dev:api": "wrangler dev --local --ip 127.0.0.1 --port 8787",
     "build": "tsc --noEmit && vite build",
+    "build:office": "npm run build && node tools/windows/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:migrate": "wrangler d1 migrations apply bonuss-guarantees --local",
@@ -38,6 +39,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
+    "esbuild": "0.28.1",
     "prettier": "^3.9.9",
     "typescript": "^5.9.3",
     "vite": "^8.3.2",

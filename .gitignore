@@ -11,3 +11,4 @@ tmp/
 server/templates/*.docx
 
 .codex-remote-attachments/
+.codex-attachments/

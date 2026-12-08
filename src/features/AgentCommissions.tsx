@@ -167,7 +167,10 @@ export function GuaranteeAgent({
             {r.status === 'pending' ? 'ממתין לאישור' : r.status === 'approved' ? 'מאושר' : 'נדחה'}
           </p>
           {r.renewalUntil && <p>הנפקת חידוש לפני {date(r.renewalUntil)}</p>}
-          <ResourceReference reference={r.terms.agreementUrl}>
+          <ResourceReference
+            reference={r.terms.agreementUrl}
+            record={{ kind: 'referral', id: r.id }}
+          >
             הסכם שעליו מבוסס השיוך
           </ResourceReference>
           <p>

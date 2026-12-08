@@ -102,7 +102,7 @@ export function IssuancePanel({
           <dt>גרסת הנוסח האחרונה</dt>
           <dd>
             {draft ? (
-              <ResourceReference reference={draft.url}>
+              <ResourceReference reference={draft.url} record={{ kind: 'document', id: draft.id }}>
                 {draft.name} · גרסה {draft.version}
               </ResourceReference>
             ) : (
@@ -124,7 +124,10 @@ export function IssuancePanel({
           <dt>מסמך חתום</dt>
           <dd>
             {signed && state.wordingApproved ? (
-              <ResourceReference reference={signed.url}>
+              <ResourceReference
+                reference={signed.url}
+                record={{ kind: 'document', id: signed.id }}
+              >
                 {signed.name} · גרסה {signed.version}
               </ResourceReference>
             ) : g.fronterId ? (

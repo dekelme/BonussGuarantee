@@ -2,6 +2,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { HTTPException } from 'hono/http-exception';
 import type { User } from '../shared/domain';
 import { tokenHash } from './password';
+import type { RuntimeEnv } from './runtime-env';
 export interface Account extends User {
   active: number;
   passwordHash: string | null;
@@ -20,13 +21,18 @@ export const publicUser = (u: Account) => ({
   canUnderwrite: u.canUnderwrite ?? 0,
   canReviewLegal: u.canReviewLegal ?? 0,
 });
-export const cookieToken = (request: Request) =>
-  request.headers
-    .get('cookie')
-    ?.split(';')
-    .map((x) => x.trim())
-    .find((x) => x.startsWith('bonus_session='))
-    ?.slice(14) ?? '';
+export const sessionCookieName = (env: RuntimeEnv) => env.SESSION_COOKIE_NAME ?? 'bonus_session';
+export const cookieToken = (request: Request, env: RuntimeEnv) => {
+  const prefix = sessionCookieName(env) + '=';
+  return (
+    request.headers
+      .get('cookie')
+      ?.split(';')
+      .map((x) => x.trim())
+      .find((x) => x.startsWith(prefix))
+      ?.slice(prefix.length) ?? ''
+  );
+};
 export const passwordExpired = (u: Account) =>
   !!u.mustChangePassword ||
   !u.passwordChangedAt ||
@@ -54,9 +60,9 @@ export async function checkPerimeter(request: Request, env: Env) {
     throw new HTTPException(401, { message: 'נדרשת הזדהות ארגונית' });
   }
 }
-export async function authenticate(request: Request, env: Env): Promise<Account> {
+export async function authenticate(request: Request, env: RuntimeEnv): Promise<Account> {
   const now = Date.now(),
-    hash = tokenHash(cookieToken(request));
+    hash = tokenHash(cookieToken(request, env));
   const user = await env.DB.prepare(
     `SELECT u.* FROM users u JOIN sessions s ON s.userId=u.id
     WHERE s.tokenHash=? AND s.expiresAt>? AND s.lastSeenAt>? AND u.active=1 AND u.lockedAt IS NULL`,

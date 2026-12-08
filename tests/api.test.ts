@@ -11,6 +11,7 @@ import { issuanceAlerts } from '../server/issuance';
 import JSZip from 'jszip';
 import { decodePDFRawStream, PDFArray, PDFDocument, PDFHexString, PDFRawStream } from 'pdf-lib';
 import { emptyDocumentData, DOCX_MIME } from '../shared/document-workflow';
+import type { RuntimeEnv } from '../server/runtime-env';
 let db: DatabaseSync, env: Env;
 const testPassword = 'Testing-only-5824';
 class Statement {
@@ -104,6 +105,28 @@ async function login(role: string) {
   expect(response.status).toBe(200);
   return response.headers.get('set-cookie')!.split(';')[0];
 }
+
+it('opens only saved network file references through the authenticated office API', async () => {
+  const reference = 'X:\\guarantees\\document.pdf';
+  db.prepare(
+    `INSERT INTO documents(id,entityType,entityId,name,kind,url,version,actor)
+     VALUES('network-doc','facility','f','Document','reference',?,1,'operator')`,
+  ).run(reference);
+  const reader = vi.fn(async () => new Response('document'));
+  const office = env as RuntimeEnv;
+  office.OFFICE_NETWORK_FILE = reader;
+  const route = '/network-files/document/network-doc';
+  expect((await request(route)).status).toBe(401);
+  const cookie = await login('operator');
+  const result = await request(route + '?path=X%3A%5Cprivate.pdf', undefined, cookie);
+  expect(result.status).toBe(200);
+  expect(await result.text()).toBe('document');
+  expect(result.headers.get('Cache-Control')).toBe('no-store');
+  expect(reader).toHaveBeenCalledExactlyOnceWith(reference, false);
+  expect((await request('/network-files/document/missing', undefined, cookie)).status).toBe(404);
+  delete office.OFFICE_NETWORK_FILE;
+  expect((await request(route, undefined, cookie)).status).toBe(404);
+});
 async function prepareIssuanceApproval(
   id: string,
   operator: string,

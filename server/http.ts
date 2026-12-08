@@ -1,9 +1,10 @@
 import { HTTPException } from 'hono/http-exception';
 import { can, type User } from '../shared/domain';
 import type { Account } from './auth';
+import type { RuntimeEnv } from './runtime-env';
 
 export type AppContext = {
-  Bindings: Env;
+  Bindings: RuntimeEnv;
   Variables: { user: User; account: Account; accessEmail: string | undefined };
 };
 

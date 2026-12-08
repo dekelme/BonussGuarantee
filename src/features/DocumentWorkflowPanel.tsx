@@ -284,7 +284,10 @@ export function DocumentWorkflowPanel({
                         : 'ממתין לחתימה'}
                     {latest && (
                       <small>
-                        <ResourceReference reference={latest.url}>
+                        <ResourceReference
+                          reference={latest.url}
+                          record={{ kind: 'document', id: latest.id }}
+                        >
                           גרסה {latest.version} להורדה
                         </ResourceReference>
                       </small>

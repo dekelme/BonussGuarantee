@@ -150,7 +150,10 @@ export function Agents({
                           {a.endsOn && ` עד ${date(a.endsOn)}`}
                           <small>
                             {a.agreementUrl && (
-                              <ResourceReference reference={a.agreementUrl}>
+                              <ResourceReference
+                                reference={a.agreementUrl}
+                                record={{ kind: 'agent', id: a.id }}
+                              >
                                 פתיחת הסכם
                               </ResourceReference>
                             )}

@@ -321,7 +321,10 @@ export function FacilityDetail({
                             <td>{date(x.expiresOn)}</td>
                             <td>
                               {x.url && (
-                                <ResourceReference reference={x.url}>
+                                <ResourceReference
+                                  reference={x.url}
+                                  record={{ kind: 'collateral', id: x.id }}
+                                >
                                   מסמך בטוחה ↗
                                 </ResourceReference>
                               )}
@@ -365,7 +368,10 @@ export function FacilityDetail({
                               {x.approver}
                               {x.url && (
                                 <small>
-                                  <ResourceReference reference={x.url}>
+                                  <ResourceReference
+                                    reference={x.url}
+                                    record={{ kind: 'approval', id: x.id }}
+                                  >
                                     מסמך אישור ↗
                                   </ResourceReference>
                                 </small>
