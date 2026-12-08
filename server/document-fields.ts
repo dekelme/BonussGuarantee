@@ -1,9 +1,10 @@
+import type { Database } from './runtime-env';
 import { today, guaranteeTypes, type Guarantee } from '../shared/domain';
 import type { DocumentData } from '../shared/document-workflow';
 export const documentAmount = (minor: number) =>
   new Intl.NumberFormat('he-IL', { maximumFractionDigits: 2 }).format(minor / 100);
 const date = (s: string) => s.split('-').reverse().join('/');
-export async function guaranteeIndexBases(db: D1Database, requestId: string) {
+export async function guaranteeIndexBases(db: Database, requestId: string) {
   const { results } = await db
     .prepare(
       'SELECT s.name,v.period,v.value,c.weightBps FROM index_components c JOIN index_values v ON v.id=c.baseValueId JOIN index_series s ON s.code=v.seriesCode WHERE c.requestId=? ORDER BY c.rowid',
@@ -13,7 +14,7 @@ export async function guaranteeIndexBases(db: D1Database, requestId: string) {
   return results;
 }
 export async function documentFields(
-  db: D1Database,
+  db: Database,
   g: Guarantee,
   p: DocumentData,
 ): Promise<Record<string, string>> {

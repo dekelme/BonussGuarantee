@@ -1,3 +1,4 @@
+import type { Database, DatabaseStatement } from './runtime-env';
 import { prepareDocumentFile } from './document-files';
 import { type ReceivedDocument } from '../shared/received-document';
 import { templateKinds, type TemplateKind } from '../shared/document-workflow';
@@ -7,7 +8,7 @@ import { deny } from './http';
 
 /** Caller includes these in the same guarded transaction as the request/terms update. */
 export async function receivedDocumentStatements(
-  db: D1Database,
+  db: Database,
   requestId: string,
   actor: string,
   kind: TemplateKind,
@@ -26,7 +27,7 @@ export async function receivedDocumentStatements(
   const sourceId = existingWording?.sourceId ?? crypto.randomUUID(),
     documentId = crypto.randomUUID(),
     signatureId = crypto.randomUUID();
-  const statements: D1PreparedStatement[] = [];
+  const statements: DatabaseStatement[] = [];
   const url = receipt.file ? `/api/documents/${documentId}/file` : receipt.reference;
   const signedKind =
     kind === 'draft'

@@ -5,7 +5,7 @@ import type { RuntimeEnv } from './runtime-env';
 
 export type AppContext = {
   Bindings: RuntimeEnv;
-  Variables: { user: User; account: Account; accessEmail: string | undefined };
+  Variables: { user: User; account: Account };
 };
 
 export function deny(message: string, status: 400 | 403 | 404 | 409 | 422 = 400): never {

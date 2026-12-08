@@ -1,3 +1,4 @@
+import type { RuntimeEnv } from './runtime-env';
 import { requirePermission } from './http';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
@@ -9,7 +10,7 @@ const fronterTerms = {
   annualRateBps: z.number().int().min(0).max(10000).default(0),
   documentFeeMinor: z.number().int().nonnegative().default(0),
 };
-export const directories = new Hono<{ Bindings: Env; Variables: { user: User } }>();
+export const directories = new Hono<{ Bindings: RuntimeEnv; Variables: { user: User } }>();
 directories.get('/companies/registry-lookup', async (c) => {
   requirePermission(c.get('user'), 'write');
   const registration = companySchema.shape.registration.parse(c.req.query('registration'));

@@ -1,13 +1,12 @@
 import { reviews } from './reviews';
 import { Hono } from 'hono';
-import { releaseExpired } from './release';
 import { HTTPException } from 'hono/http-exception';
 import { bodyLimit } from 'hono/body-limit';
 import { ZodError } from 'zod';
-import { authenticate, checkPerimeter, passwordExpired, publicUser } from './auth';
+import { authenticate, passwordExpired, publicUser } from './auth';
 import { accounts } from './accounts';
 import { facilities } from './facilities';
-import { indexation, syncAll } from './indexation';
+import { indexation } from './indexation';
 import { directories } from './directories';
 import { settings } from './settings';
 import { paymentNotices } from './payment-notice';
@@ -31,7 +30,7 @@ import { amendments } from './amendments';
 import { applyRolePreview } from './role-preview';
 import { ROLE_PREVIEW_HEADER } from '../shared/role-preview';
 import { industrySectorRoutes } from './industry-sectors';
-import { getVatBps, syncVat } from './vat';
+import { getVatBps } from './vat';
 import { canEditPaymentTransfer, transferSettings } from './payment-transfer';
 import { claims } from './claims';
 const app = new Hono<AppContext>();
@@ -59,12 +58,8 @@ app.use('/api/*', async (c, next) => {
       (!origin || origin !== new URL(c.req.url).origin)
     )
       deny('מקור בקשה לא מורשה', 403);
-    const accessEmail = await checkPerimeter(c.req.raw, c.env);
-    c.set('accessEmail', accessEmail);
     if (c.req.path !== '/api/auth/login') {
       const account = await authenticate(c.req.raw, c.env);
-      if (accessEmail && accessEmail !== account.email.toLowerCase())
-        throw new HTTPException(403, { message: 'החשבון צריך להתאים לזהות הארגונית המחוברת' });
       c.set('account', account);
       c.set('user', publicUser(account));
       c.set(
@@ -94,7 +89,7 @@ app.use('/api/*', async (c, next) => {
         c.req.method,
         c.req.path,
         status,
-        c.req.header('CF-Connecting-IP') ?? 'local',
+        c.req.header('X-Office-Client-IP') ?? 'local',
       )
       .run();
   }
@@ -224,21 +219,3 @@ app.onError((err, c) => {
   return c.json({ error: 'הפעולה לא הושלמה. יש לנסות שוב או לפנות למנהל המערכת.' }, 500);
 });
 export { app };
-export default {
-  fetch: app.fetch,
-  scheduled: async (_event: ScheduledController, env: Env) => {
-    const release = await releaseExpired(env.DB);
-    if (release.released)
-      console.info(
-        JSON.stringify({ event: 'automatic_expiry_release', released: release.released }),
-      );
-    if (_event.cron === '0 17 * * *') {
-      await Promise.all([
-        syncAll(env.DB),
-        syncVat(env.DB).catch((error: Error) =>
-          console.error(JSON.stringify({ event: 'vat_sync_failed', message: error.message })),
-        ),
-      ]);
-    }
-  },
-};

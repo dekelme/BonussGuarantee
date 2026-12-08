@@ -1,4 +1,3 @@
-import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { HTTPException } from 'hono/http-exception';
 import type { User } from '../shared/domain';
 import { tokenHash } from './password';
@@ -37,29 +36,6 @@ export const passwordExpired = (u: Account) =>
   !!u.mustChangePassword ||
   !u.passwordChangedAt ||
   Date.parse(u.passwordChangedAt) < Date.now() - 180 * 86400000;
-export async function checkPerimeter(request: Request, env: Env) {
-  if (env.ENVIRONMENT !== 'production') return;
-  // Only an explicit deployment setting disables the additional Access perimeter.
-  // Application passwords, sessions and permissions remain required in this mode.
-  if (env.ACCESS_MODE === 'password') return;
-  if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD)
-    throw new HTTPException(503, {
-      message: 'נדרשת הגדרת Cloudflare Access עם אימות רב־שלבי לסביבת הייצור',
-    });
-  try {
-    const issuer = `https://${env.ACCESS_TEAM_DOMAIN}`;
-    const { payload } = await jwtVerify(
-      request.headers.get('Cf-Access-Jwt-Assertion') ?? '',
-      createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`)),
-      { issuer, audience: env.ACCESS_AUD, algorithms: ['RS256'] },
-    );
-    if (typeof payload.email !== 'string' || !payload.email.trim())
-      throw new Error('Missing identity');
-    return payload.email.trim().toLowerCase();
-  } catch {
-    throw new HTTPException(401, { message: 'נדרשת הזדהות ארגונית' });
-  }
-}
 export async function authenticate(request: Request, env: RuntimeEnv): Promise<Account> {
   const now = Date.now(),
     hash = tokenHash(cookieToken(request, env));

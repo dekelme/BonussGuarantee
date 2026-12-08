@@ -1,3 +1,4 @@
+import type { Database } from './runtime-env';
 import { Buffer } from 'node:buffer';
 import { MAX_DOCUMENT_BYTES } from '../shared/document-workflow';
 import { validateDocument } from './document-templates';
@@ -5,7 +6,7 @@ import { deny } from './http';
 
 /** Validates bytes once and returns a statement for the caller's transaction. */
 export async function prepareDocumentFile(
-  db: D1Database,
+  db: Database,
   documentId: string,
   file: { base64: string; mime: string },
 ) {

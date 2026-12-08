@@ -1,3 +1,4 @@
+import type { Database, DatabaseStatement } from './runtime-env';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { Buffer } from 'node:buffer';
@@ -61,7 +62,7 @@ const mapRow = ({
 });
 const select =
   'SELECT a.*,u.name creatorName FROM guarantee_amendments a JOIN users u ON u.id=a.createdBy';
-async function getAmendment(db: D1Database, id: string) {
+async function getAmendment(db: Database, id: string) {
   const r = await db
     .prepare(select + ' WHERE a.id=?')
     .bind(id)
@@ -69,7 +70,7 @@ async function getAmendment(db: D1Database, id: string) {
   if (!r) deny('בקשת השינוי לא נמצאה', 404);
   return mapRow(r);
 }
-async function latestDocument(db: D1Database, id: string, kind: string) {
+async function latestDocument(db: Database, id: string, kind: string) {
   return db
     .prepare(
       "SELECT id FROM documents WHERE entityType='amendment' AND entityId=? AND kind=? ORDER BY rowid DESC LIMIT 1",
@@ -77,12 +78,12 @@ async function latestDocument(db: D1Database, id: string, kind: string) {
     .bind(id, kind)
     .first<{ id: string }>();
 }
-async function requiredDocument(db: D1Database, id: string, kind: string) {
+async function requiredDocument(db: Database, id: string, kind: string) {
   const d = await latestDocument(db, id, kind);
   if (!d) deny('חסר מסמך: ' + kind, 422);
   return d.id;
 }
-async function checkCapacity(db: D1Database, g: Guarantee, a: Amendment) {
+async function checkCapacity(db: Database, g: Guarantee, a: Amendment) {
   const f = await getFacility(db, g.facilityId);
   if (!f) deny('המסגרת לא נמצאה', 404);
   const own = await db
@@ -231,7 +232,7 @@ amendments.post('/amendments/:id/actions', async (c) => {
     updatedAt: new Date().toISOString(),
   };
   let f: Awaited<ReturnType<typeof checkCapacity>> | undefined;
-  let extra: D1PreparedStatement[] = [];
+  let extra: DatabaseStatement[] = [];
   let guaranteeAfter: Record<string, unknown> | undefined;
   if (x.action === 'submit') {
     requirePermission(u, 'write');
@@ -453,7 +454,7 @@ amendments.post('/amendments/:id/actions', async (c) => {
   return c.json({ ok: true });
 });
 async function refundEvidence(
-  db: D1Database,
+  db: Database,
   a: Amendment,
   x: z.infer<typeof actionSchema>,
   actor: string,

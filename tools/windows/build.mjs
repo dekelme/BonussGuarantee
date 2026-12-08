@@ -24,7 +24,6 @@ for (const file of ['seed.sql', 'agent-demo.sql'])
   await cp(join('db', file), join(app, 'demo', file));
 for (const file of [
   'Install-Bonuss.ps1',
-  'Export-OfficeUsers.ps1',
   'Show-OfficeTransferKey.ps1',
   'Start-Bonuss.ps1',
   'Update-Bonuss.ps1',

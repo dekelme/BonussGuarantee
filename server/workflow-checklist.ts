@@ -1,3 +1,4 @@
+import type { Database } from './runtime-env';
 import { requestSchema, validateFacility, type Guarantee } from '../shared/domain';
 import type { ReviewState } from '../shared/reviews';
 import type { WorkflowCheck, WorkflowChecklist } from '../shared/workflow-checklist';
@@ -7,7 +8,7 @@ import { getDocumentProfile } from './document-workflow';
 
 /** Uses the same live views and facility checks as the transition guards. No inferred signatures. */
 export async function getWorkflowChecklist(
-  db: D1Database,
+  db: Database,
   g: Guarantee,
   reviews: ReviewState,
 ): Promise<WorkflowChecklist> {

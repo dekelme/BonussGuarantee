@@ -1,3 +1,4 @@
+import type { Database } from './runtime-env';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { canRecordIssuanceEvidence, type IssuanceReadiness } from '../shared/issuance';
@@ -6,7 +7,7 @@ import { eventStatement, getGuarantee, guardedStatements, versionedStatements } 
 import { deny, requirePermission, type AppContext } from './http';
 
 export const issuance = new Hono<AppContext>();
-export async function issuanceAlerts(db: D1Database, asOf: string): Promise<Alert[]> {
+export async function issuanceAlerts(db: Database, asOf: string): Promise<Alert[]> {
   const rows = await db
     .prepare(
       `SELECT i.*,r.version,r.status,c.name companyName,
@@ -37,14 +38,14 @@ export async function issuanceAlerts(db: D1Database, asOf: string): Promise<Aler
     owner: x.draftId && !x.wordingApproved ? 'מאשר עסקי' : 'תפעול ערבויות',
   }));
 }
-export function getIssuanceReadiness(db: D1Database, id: string) {
+export function getIssuanceReadiness(db: Database, id: string) {
   return db
     .prepare('SELECT * FROM issuance_readiness WHERE requestId=?')
     .bind(id)
     .first<IssuanceReadiness>();
 }
 export function wordingReviewStatement(
-  db: D1Database,
+  db: Database,
   requestId: string,
   input: {
     id: string;

@@ -99,7 +99,7 @@ export function officeServer({ url, env, mode, assets, tls, release, servicing }
       for (const [name, values] of Object.entries(request.headersDistinct))
         for (const value of values ?? []) headers.append(name, value);
       // Authentication and the access log use the real socket address, never a client-supplied proxy value.
-      headers.set('CF-Connecting-IP', request.socket.remoteAddress ?? 'local');
+      headers.set('X-Office-Client-IP', request.socket.remoteAddress ?? 'local');
       const method = request.method ?? 'GET';
       const body = ['GET', 'HEAD'].includes(method)
         ? undefined

@@ -1,3 +1,4 @@
+import type { Database, DatabaseStatement } from './runtime-env';
 import {
   today,
   type Facility,
@@ -32,7 +33,7 @@ export const mapGuarantee = (r: GuaranteeRow) => ({
   pricing: JSON.parse(r.pricing) as Guarantee['pricing'],
   additionalBeneficiaryIds: JSON.parse(r.additionalBeneficiaryIds ?? '[]') as string[],
 });
-export async function getGuarantee(db: D1Database, id: string) {
+export async function getGuarantee(db: Database, id: string) {
   const row = await db
     .prepare(guaranteeSelect + ' WHERE r.id=?')
     .bind(id)
@@ -40,7 +41,7 @@ export async function getGuarantee(db: D1Database, id: string) {
   return row ? mapGuarantee(row) : null;
 }
 export async function getFacilities(
-  db: D1Database,
+  db: Database,
   id?: string,
   listing?: {
     where: string;
@@ -72,12 +73,12 @@ export async function getFacilities(
     companyIds: JSON.parse(r.companyIds) as string[],
   }));
 }
-export async function getFacility(db: D1Database, id: string) {
+export async function getFacility(db: Database, id: string) {
   return (await getFacilities(db, id))[0] ?? null;
 }
 
 export async function getDocuments(
-  db: D1Database,
+  db: Database,
   entityType: 'facility' | 'guarantee' | 'amendment',
   id: string,
 ) {
@@ -93,10 +94,10 @@ export async function getDocuments(
 
 /** Guard the whole batch, including audit/child records, rather than only its first UPDATE. */
 export function guardedStatements(
-  db: D1Database,
+  db: Database,
   condition: string,
   bindings: (string | number | null)[],
-  statements: D1PreparedStatement[],
+  statements: DatabaseStatement[],
 ) {
   const id = crypto.randomUUID();
   return [
@@ -110,7 +111,7 @@ export function guardedStatements(
 
 // Table/column names can only come from this internal allowlist, never request parameters.
 export function versionedStatements(
-  db: D1Database,
+  db: Database,
   table:
     | 'requests'
     | 'facilities'
@@ -124,7 +125,7 @@ export function versionedStatements(
     | 'guarantee_amendments',
   id: string,
   version: number,
-  statements: D1PreparedStatement[],
+  statements: DatabaseStatement[],
 ) {
   return guardedStatements(
     db,
@@ -134,7 +135,7 @@ export function versionedStatements(
   );
 }
 export const eventStatement = (
-  db: D1Database,
+  db: Database,
   e: {
     entityType: string;
     entityId: string;
@@ -159,7 +160,7 @@ export const eventStatement = (
       e.after ? JSON.stringify(e.after) : null,
       e.reason,
     );
-export async function getEvents(db: D1Database, id?: string) {
+export async function getEvents(db: Database, id?: string) {
   return (
     await db
       .prepare(

@@ -23,10 +23,8 @@ accounts.post('/auth/login', async (c) => {
   const input = z
     .object({ email: z.string().email().max(254), password: z.string().min(1).max(128) })
     .parse(await c.req.json());
-  if (c.get('accessEmail') && c.get('accessEmail') !== input.email.trim().toLowerCase())
-    throw invalid();
   const now = Date.now(),
-    key = tokenHash(c.req.header('CF-Connecting-IP') ?? 'local');
+    key = tokenHash(c.req.header('X-Office-Client-IP') ?? 'local');
   const limit = await c.env.DB.prepare(
     `INSERT INTO login_limits(key,windowStart,attempts) VALUES(?,?,1)
     ON CONFLICT(key) DO UPDATE SET attempts=CASE WHEN windowStart<? THEN 1 ELSE attempts+1 END,

@@ -1,9 +1,10 @@
+import type { RuntimeEnv } from './runtime-env';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import { guaranteeTypes, type User } from '../shared/domain';
 import { eventStatement, versionedStatements } from './db';
-export const settings = new Hono<{ Bindings: Env; Variables: { user: User } }>();
+export const settings = new Hono<{ Bindings: RuntimeEnv; Variables: { user: User } }>();
 settings.use('/*', async (c, next) => {
   if (c.get('user').role !== 'admin')
     throw new HTTPException(403, { message: 'נדרשת הרשאת מנהל מערכת' });

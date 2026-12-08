@@ -1,3 +1,4 @@
+import type { RuntimeEnv } from './runtime-env';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { can, type User } from '../shared/domain';
@@ -18,7 +19,7 @@ const amount = (value: number) =>
     currency: 'ILS',
     maximumFractionDigits: 2,
   }).format(value / 100);
-export const paymentNotices = new Hono<{ Bindings: Env; Variables: { user: User } }>();
+export const paymentNotices = new Hono<{ Bindings: RuntimeEnv; Variables: { user: User } }>();
 const printPolicy =
   "default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'";
 paymentNotices.get('/guarantees/:id/payment-notice', async (c) => {

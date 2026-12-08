@@ -1,7 +1,8 @@
+import type { Database } from './runtime-env';
 import { today } from '../shared/domain';
 import { initialVatBps, vatSource } from '../shared/vat';
 
-export async function getVatBps(db: D1Database, date = today()) {
+export async function getVatBps(db: Database, date = today()) {
   const row = await db
     .prepare('SELECT rateBps FROM vat_rates WHERE effectiveOn<=? ORDER BY effectiveOn DESC LIMIT 1')
     .bind(date)
@@ -37,7 +38,7 @@ export function readVatHistory(html: string) {
   return rates;
 }
 
-export async function syncVat(db: D1Database) {
+export async function syncVat(db: Database) {
   const status = (succeeded: number) =>
     db
       .prepare(

@@ -1,3 +1,4 @@
+import type { RuntimeEnv, Database } from './runtime-env';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
@@ -27,7 +28,7 @@ export function parseCbs(payload: unknown, code: string) {
     })),
   };
 }
-export async function syncSeries(db: D1Database, code: string) {
+export async function syncSeries(db: Database, code: string) {
   const url = `https://api.cbs.gov.il/index/data/price?id=${encodeURIComponent(code)}&format=json&download=false&last=84`;
   try {
     const response = await fetch(url, {
@@ -77,7 +78,7 @@ interface Component {
   baseValueId: string | null;
 }
 export async function calculateValuation(
-  db: D1Database,
+  db: Database,
   id: string,
   principalMinor: number,
   components?: Component[],
@@ -136,7 +137,7 @@ export async function calculateValuation(
 }
 
 export function calculationStatement(
-  db: D1Database,
+  db: Database,
   id: string,
   principalMinor: number,
   valuation: Awaited<ReturnType<typeof calculateValuation>>,
@@ -157,7 +158,7 @@ export function calculationStatement(
 }
 
 export async function revalue(
-  db: D1Database,
+  db: Database,
   id: string,
   actor: string,
   reason: string,
@@ -226,7 +227,7 @@ export async function revalue(
   );
   return { indexedMinor };
 }
-export async function syncAll(db: D1Database) {
+export async function syncAll(db: Database) {
   const series = (
     await db.prepare('SELECT code FROM index_series WHERE active=1').all<{ code: string }>()
   ).results;
@@ -259,7 +260,7 @@ export async function syncAll(db: D1Database) {
   }
   return { results, revaluationFailures: failures };
 }
-export const indexation = new Hono<{ Bindings: Env; Variables: { user: User } }>();
+export const indexation = new Hono<{ Bindings: RuntimeEnv; Variables: { user: User } }>();
 indexation.get('/indices', async (c) => {
   const [series, values, runs] = await Promise.all([
     c.env.DB.prepare('SELECT * FROM index_series ORDER BY name').all(),

@@ -159,17 +159,8 @@ async function main() {
 
   const env: RuntimeEnv = {
     DB: officeDatabaseBinding(db),
-    ASSETS: {
-      fetch: async () => new Response(null, { status: 404 }),
-      connect: () => {
-        throw new Error('Socket binding is unavailable on the office server.');
-      },
-    },
     ENVIRONMENT: config.mode === 'prod' ? 'production' : 'development',
     LOCAL_DEMO: config.mode === 'dev' ? 'true' : 'false',
-    ACCESS_MODE: 'password',
-    ACCESS_TEAM_DOMAIN: '',
-    ACCESS_AUD: '',
     SESSION_COOKIE_NAME: `${url.protocol === 'https:' ? '__Host-' : ''}bonuss_office_${config.mode}`,
     OFFICE_NETWORK_FILE: openNetworkFile,
   };

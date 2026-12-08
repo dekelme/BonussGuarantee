@@ -1,3 +1,4 @@
+import type { Database, DatabaseStatement } from '../runtime-env';
 import { readdirSync, readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
@@ -89,14 +90,19 @@ class OfficeStatement {
   }
 }
 
-/** The application uses prepare/bind/first/all/run and atomic batches in both runtimes. */
-export function officeDatabaseBinding(db: DatabaseSync): Env['DB'] {
+export function officeDatabaseBinding(db: DatabaseSync): Database {
   return {
     prepare: (sql: string) => new OfficeStatement(db, sql),
-    async batch<T>(statements: OfficeStatement[]) {
-      return transaction(db, () => statements.map((statement) => statement.execute<T>()));
+    async batch<T>(statements: DatabaseStatement[]) {
+      return transaction(db, () =>
+        statements.map((statement) => {
+          if (!(statement instanceof OfficeStatement))
+            throw new TypeError('Invalid SQLite statement.');
+          return statement.execute<T>();
+        }),
+      );
     },
-  } as unknown as Env['DB'];
+  };
 }
 
 export { transaction };

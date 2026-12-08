@@ -1,3 +1,4 @@
+import type { RuntimeEnv } from './runtime-env';
 import { requirePermission, pageNumber, deny } from './http';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
@@ -18,7 +19,7 @@ import { summarize } from './portfolio';
 import { facilitySearch } from './facility-search';
 import { facilityStatusSchema } from '../shared/facility-status';
 import { getVatBps } from './vat';
-export const facilities = new Hono<{ Bindings: Env; Variables: { user: User } }>();
+export const facilities = new Hono<{ Bindings: RuntimeEnv; Variables: { user: User } }>();
 const updateSchema = facilitySchema.safeExtend({
   version: z.number().int().positive(),
   status: facilityStatusSchema,

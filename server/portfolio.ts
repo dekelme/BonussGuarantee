@@ -1,3 +1,4 @@
+import type { Database } from './runtime-env';
 import type { Alert, Portfolio, Guarantee, Facility, GuaranteeType } from '../shared/domain';
 import { dayCount, today } from '../shared/domain';
 import { guaranteeSelect, mapGuarantee, getFacilities } from './db';
@@ -171,7 +172,7 @@ export function summarize(
     alerts: alerts.sort((a, b) => a.dueOn.localeCompare(b.dueOn)),
   };
 }
-export async function portfolio(db: D1Database) {
+export async function portfolio(db: Database) {
   const [rows, facilities, resolutions] = await Promise.all([
     db
       .prepare(guaranteeSelect + ' ORDER BY r.createdAt DESC')

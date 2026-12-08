@@ -1,8 +1,9 @@
+import type { Database } from './runtime-env';
 import { today } from '../shared/domain';
 import { getGuarantee, versionedStatements, guardedStatements, eventStatement } from './db';
 
 /** Retry-safe expiry release. A concurrent claim or extension invalidates the entire batch. */
-export async function releaseExpired(db: D1Database, asOf = today()) {
+export async function releaseExpired(db: Database, asOf = today()) {
   const due = await db
     .prepare(
       "SELECT id FROM requests WHERE status IN ('active','expired') AND releasedAt IS NULL AND endsOn<? ORDER BY endsOn,id LIMIT 1000",

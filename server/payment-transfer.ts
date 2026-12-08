@@ -1,3 +1,4 @@
+import type { RuntimeEnv, Database } from './runtime-env';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { eventStatement, versionedStatements } from './db';
@@ -32,14 +33,11 @@ const fields = z.object({
       'מספר הזה״ב אינו תקין',
     ),
 });
-export function canEditPaymentTransfer(env: Env, email: string) {
-  const configured =
-    (
-      env as Env & { FEE_TRANSFER_EDITOR_EMAIL?: string }
-    ).FEE_TRANSFER_EDITOR_EMAIL?.trim().toLowerCase() || 'noam@bonuss.co.il';
+export function canEditPaymentTransfer(env: RuntimeEnv, email: string) {
+  const configured = env.FEE_TRANSFER_EDITOR_EMAIL?.trim().toLowerCase() || 'noam@bonuss.co.il';
   return email.toLowerCase() === configured;
 }
-export async function paymentTransfer(db: D1Database) {
+export async function paymentTransfer(db: Database) {
   const row = await db
     .prepare('SELECT value,version FROM system_settings WHERE key=?')
     .bind(key)

@@ -5,14 +5,13 @@ import { app } from '../server/index';
 import { hashPassword, tokenHash } from '../server/password';
 import { syncSeries, revalue } from '../server/indexation';
 import { releaseExpired } from '../server/release';
-import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { today } from '../shared/domain';
 import { issuanceAlerts } from '../server/issuance';
 import JSZip from 'jszip';
 import { decodePDFRawStream, PDFArray, PDFDocument, PDFHexString, PDFRawStream } from 'pdf-lib';
 import { emptyDocumentData, DOCX_MIME } from '../shared/document-workflow';
 import type { RuntimeEnv } from '../server/runtime-env';
-let db: DatabaseSync, env: Env;
+let db: DatabaseSync, env: RuntimeEnv;
 const testPassword = 'Testing-only-5824';
 class Statement {
   params: (string | number | null)[] = [];
@@ -69,7 +68,7 @@ beforeEach(async () => {
         }
       },
     },
-  } as unknown as Env;
+  } as unknown as RuntimeEnv;
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -2864,9 +2863,8 @@ describe('Authenticated application integration', () => {
     expect(detail.analytics.runoff).toHaveLength(8);
   });
 
-  it('requires application authentication and permissions in production password mode', async () => {
+  it('requires application authentication and permissions in office production', async () => {
     env.ENVIRONMENT = 'production';
-    env.ACCESS_MODE = 'password';
     expect((await request('/bootstrap')).status).toBe(401);
     const cookie = await login('viewer');
     const response = await request('/bootstrap', undefined, cookie);
@@ -2877,48 +2875,6 @@ describe('Authenticated application integration', () => {
     expect((await request('/auth/logout', {}, cookie)).status).toBe(200);
     expect((await request('/bootstrap', undefined, cookie)).status).toBe(401);
   });
-  it('binds the signed production Access identity to the application account', async () => {
-    const cookie = await login('operator');
-    env.ENVIRONMENT = 'production';
-    expect((await request('/bootstrap', undefined, cookie)).status).toBe(503);
-    env.ACCESS_TEAM_DOMAIN = 'access.example.test';
-    env.ACCESS_AUD = 'bonus-test';
-    const keys = await generateKeyPair('RS256'),
-      jwk = await exportJWK(keys.publicKey);
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => Response.json({ keys: [{ ...jwk, kid: 'test', alg: 'RS256' }] })),
-    );
-    const signed = async (email: string) =>
-      new SignJWT({ email })
-        .setProtectedHeader({ alg: 'RS256', kid: 'test' })
-        .setIssuer('https://access.example.test')
-        .setAudience('bonus-test')
-        .setExpirationTime('5m')
-        .sign(keys.privateKey);
-    const call = async (jwt: string, body?: unknown) =>
-      app.request(
-        `http://localhost/api${body ? '/auth/login' : '/bootstrap'}`,
-        {
-          method: body ? 'POST' : 'GET',
-          headers: {
-            Origin: 'http://localhost',
-            Cookie: cookie,
-            'Content-Type': 'application/json',
-            'Cf-Access-Jwt-Assertion': jwt,
-          },
-          body: body ? JSON.stringify(body) : undefined,
-        },
-        env,
-      );
-    expect((await call('invalid')).status).toBe(401);
-    const wrong = await signed('manager@example.test');
-    expect((await call(wrong)).status).toBe(403);
-    expect(
-      (await call(wrong, { email: 'operator@example.test', password: testPassword })).status,
-    ).toBe(401);
-    expect((await call(await signed('operator@example.test'))).status).toBe(200);
-  }, 20000);
   it('lets viewers read operational data but denies edits and security logs', async () => {
     const cookie = await login('viewer');
     expect((await request('/bootstrap', undefined, cookie)).status).toBe(200);

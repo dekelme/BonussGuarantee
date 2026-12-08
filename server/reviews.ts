@@ -1,3 +1,4 @@
+import type { Database } from './runtime-env';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { canReviewRecord, type User } from '../shared/domain';
@@ -19,7 +20,7 @@ const taskSelect = `SELECT t.id,t.roundId,rr.requestId,t.scope,t.assigneeId,u.na
  FROM review_tasks t JOIN review_rounds rr ON rr.id=t.roundId JOIN users u ON u.id=t.assigneeId
  LEFT JOIN review_decisions d ON d.taskId=t.id LEFT JOIN users a ON a.id=d.actor
  LEFT JOIN current_review_tasks ct ON ct.id=t.id`;
-export function getReviewReadiness(db: D1Database, id: string) {
+export function getReviewReadiness(db: Database, id: string) {
   return db
     .prepare(
       'SELECT ready,roundId,current,returned FROM workflow_review_readiness WHERE requestId=?',
@@ -27,7 +28,7 @@ export function getReviewReadiness(db: D1Database, id: string) {
     .bind(id)
     .first<Omit<ReviewState, 'tasks' | 'history'>>();
 }
-export async function getReviewState(db: D1Database, id: string): Promise<ReviewState> {
+export async function getReviewState(db: Database, id: string): Promise<ReviewState> {
   const [state, rows] = await Promise.all([
     getReviewReadiness(db, id),
     db

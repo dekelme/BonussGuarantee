@@ -1,3 +1,4 @@
+import type { Database } from './runtime-env';
 import { prepareDocumentFile } from './document-files';
 import { receivedDocumentSchema } from '../shared/received-document';
 import { receivedDocumentStatements } from './received-document';
@@ -20,7 +21,7 @@ import { fillTemplate, templateHash } from './document-templates';
 
 import { documentFields } from './document-fields';
 export const documentWorkflow = new Hono<AppContext>();
-export async function getDocumentProfile(db: D1Database, id: string) {
+export async function getDocumentProfile(db: Database, id: string) {
   const p = await db
     .prepare('SELECT dataJson,version FROM document_profiles WHERE requestId=?')
     .bind(id)

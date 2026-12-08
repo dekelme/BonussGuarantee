@@ -1,10 +1,11 @@
+import type { Database } from './runtime-env';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { deny, requirePermission, type AppContext } from './http';
 import { eventStatement, getGuarantee, versionedStatements } from './db';
 
 export const customerCredit = new Hono<AppContext>();
-export async function creditSummary(db: D1Database, facilityId: string, requestId: string) {
+export async function creditSummary(db: Database, facilityId: string, requestId: string) {
   return (await db
     .prepare(
       'SELECT COALESCE(SUM(m.amountMinor),0) balanceMinor, COALESCE(SUM(CASE WHEN m.requestId=? AND (m.amountMinor<0 OR m.reversalOf IS NOT NULL) THEN -m.amountMinor ELSE 0 END),0) appliedMinor FROM customer_credit_movements m JOIN requests r ON r.id=m.requestId WHERE r.facilityId=?',
@@ -13,7 +14,7 @@ export async function creditSummary(db: D1Database, facilityId: string, requestI
     .first<{ balanceMinor: number; appliedMinor: number }>())!;
 }
 export function reverseCreditOnCancellation(
-  db: D1Database,
+  db: Database,
   requestId: string,
   actor: string,
   reason: string,
